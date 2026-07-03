@@ -115,6 +115,7 @@ document.addEventListener('DOMContentLoaded', function () {
         time_24hr: true,
         allowInput: true,
         defaultDate: getMoodleDate('starttime'),
+        static: true,
         onReady: function (selectedDates, dateStr, instance) {
           instance.calendarContainer.querySelectorAll('.flatpickr-hour, .flatpickr-minute').forEach(function (inp) {
             inp.addEventListener('keyup', function () {
@@ -158,6 +159,7 @@ document.addEventListener('DOMContentLoaded', function () {
         allowInput: true,
         defaultDate: getMoodleDate('endtime'),
         minDate: getMoodleDate('starttime'),
+        static: true,
         onReady: function (selectedDates, dateStr, instance) {
           instance.calendarContainer.querySelectorAll('.flatpickr-hour, .flatpickr-minute').forEach(function (inp) {
             inp.addEventListener('keyup', function () {
