@@ -103,22 +103,37 @@ if ($ADMIN->fulltree) {
     );
 
     // WebSockets
-    $settings->add(new admin_setting_configtext('mod_bacs/ws_url', 
-        'WebSocket URL (Public)', 'Публичный URL Node.js сервера (например, http://moodle.site:3000)', '', PARAM_URL));
+    $settings->add(new admin_setting_configtext(
+        'mod_bacs/ws_url', 
+        get_string('websocketurlpublic', 'mod_bacs'), 
+        get_string('configwebsocketurlpublic', 'mod_bacs'), 
+        '', 
+        PARAM_URL
+    ));
 
-    $settings->add(new admin_setting_configtext('mod_bacs/ws_internal_url', 
-        'WebSocket URL (Internal API)', 'Внутренний URL для вебхуков (например, http://localhost:3000/internal/notify)', '', PARAM_URL));
+    $settings->add(new admin_setting_configtext(
+        'mod_bacs/ws_internal_url', 
+        get_string('websocketurlinternal', 'mod_bacs'), 
+        get_string('configwebsocketurlinternal', 'mod_bacs'), 
+        '', 
+        PARAM_URL
+    ));
 
     global $CFG;
     $default_ws_secret = hash('sha256', $CFG->siteidentifier . 'bacs_websocket_secret_v1');
 
-    $settings->add(new admin_setting_configpasswordunmask('mod_bacs/ws_secret', 
-        'WebSocket Secret Key', 'Секретный ключ для JWT и вебхуков. Если пусто — генерируется автоматически.', $default_ws_secret, PARAM_RAW));
+    $settings->add(new admin_setting_configpasswordunmask(
+        'mod_bacs/ws_secret', 
+        get_string('websocketsecret', 'mod_bacs'), 
+        get_string('configwebsocketsecret', 'mod_bacs'), 
+        $default_ws_secret, 
+        PARAM_RAW
+    ));
 
-
-    $settings->add(new admin_setting_configpasswordunmask('mod_bacs/submit_salt', 
-        'Submit Hash Salt', 
-        'Соль для хэширования ключей при отправке посылок (создается автоматически, если пуста)', 
+    $settings->add(new admin_setting_configpasswordunmask(
+        'mod_bacs/submit_salt', 
+        get_string('submithashsalt', 'mod_bacs'), 
+        get_string('configsubmithashsalt', 'mod_bacs'), 
         '', 
         PARAM_RAW
     ));
