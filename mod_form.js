@@ -4,6 +4,11 @@
 document.addEventListener('DOMContentLoaded', function () {
   const getEl = (id) => document.getElementById(id);
 
+  const mform = document.querySelector('form.mform');
+  if (mform) {
+    mform.setAttribute('novalidate', 'novalidate');
+  }
+
   function formatTime(ms) {
     return !ms || ms === '0' ? '-' : parseInt(ms) / 1000 + 's';
   }
