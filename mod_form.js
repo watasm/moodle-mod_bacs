@@ -4,11 +4,6 @@
 document.addEventListener('DOMContentLoaded', function () {
   const getEl = (id) => document.getElementById(id);
 
-  const mform = document.querySelector('form.mform');
-  if (mform) {
-    mform.setAttribute('novalidate', 'novalidate');
-  }
-
   function formatTime(ms) {
     return !ms || ms === '0' ? '-' : parseInt(ms) / 1000 + 's';
   }
@@ -121,6 +116,7 @@ document.addEventListener('DOMContentLoaded', function () {
         allowInput: true,
         defaultDate: getMoodleDate('starttime'),
         static: true,
+        minuteIncrement: 1,
         onReady: function (selectedDates, dateStr, instance) {
           instance.calendarContainer.querySelectorAll('.flatpickr-hour, .flatpickr-minute').forEach(function (inp) {
             inp.addEventListener('keyup', function () {
@@ -165,6 +161,7 @@ document.addEventListener('DOMContentLoaded', function () {
         defaultDate: getMoodleDate('endtime'),
         minDate: getMoodleDate('starttime'),
         static: true,
+        minuteIncrement: 1,
         onReady: function (selectedDates, dateStr, instance) {
           instance.calendarContainer.querySelectorAll('.flatpickr-hour, .flatpickr-minute').forEach(function (inp) {
             inp.addEventListener('keyup', function () {
