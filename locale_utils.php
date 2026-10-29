@@ -25,7 +25,9 @@
 defined('MOODLE_INTERNAL') || die();
 
 /**
- * Filters multilingual data by preferred languages
+ * Filters multilingual data by preferred languages.
+ * Falls back to available translations, keeping the author default (C) out of
+ * the language list unless explicitly requested or no translations exist.
  * 
  * @param array $data Multilingual data in format ['lang' => 'value']
  * @param array $preferedlanguages Array of preferred languages
@@ -39,15 +41,43 @@ function bacs_filter_multilingual_data($data, $preferedlanguages, $valueKey) {
     
     $filtered_data = array_intersect_key($data, array_flip($preferedlanguages));
     
-    if (!empty($filtered_data)) {
-        return array_map(function($lang, $value) use ($valueKey) {
-            return ['lang' => strtoupper($lang), $valueKey => $value];
-        }, array_keys($filtered_data), array_values($filtered_data));
-    } else {
-        return array_map(function($lang, $value) use ($valueKey) {
-            return ['lang' => strtoupper($lang), $valueKey => $value];
-        }, array_keys($data), array_values($data));
+    if (empty($filtered_data)) {
+        $filtered_data = $data;
+        unset($filtered_data['C']);
+        if (empty($filtered_data)) {
+            $filtered_data = array_slice($data, 0, 1, true);
+        }
     }
+
+    return array_map(function($lang, $value) use ($valueKey) {
+        return ['lang' => strtoupper($lang), $valueKey => $value];
+    }, array_keys($filtered_data), array_values($filtered_data));
+}
+
+/**
+ * Gets the statement links allowed by the module's language preferences.
+ *
+ * Shared by the task list, statement viewer and default statement selection.
+ * A legacy URL without language metadata remains available as a single link.
+ *
+ * @param object $task Task object
+ * @return array Statement links in format [['lang' => 'RU', 'url' => '...']]
+ */
+function bacs_get_statement_urls($task) {
+    $urls = $task->statement_urls ?? [];
+    if (is_string($urls)) {
+        $urls = json_decode($urls, true);
+    }
+    $urls = is_array($urls) ? array_filter($urls, function($url) {
+        return is_string($url) && $url !== '';
+    }) : [];
+
+    if (empty($urls)) {
+        return !empty($task->statement_url) ? [['lang' => '', 'url' => $task->statement_url]] : [];
+    }
+
+    $preferences = array_filter(explode(',', (string) get_config('mod_bacs', 'preferedlanguages')));
+    return bacs_filter_multilingual_data($urls, $preferences, 'url');
 }
 
 /**
@@ -58,7 +88,7 @@ function bacs_filter_multilingual_data($data, $preferedlanguages, $valueKey) {
  */
 function bacs_get_localized_name($task) {
     // Name language priority: interface language, then the admin's preferred
-    // languages, then C (author default), then ru. Mirrors the statement links.
+    // languages, then C (author default), then ru.
     $preferedlanguages = array_merge(
         [current_language()],
         array_filter(explode(',', (string) get_config('mod_bacs', 'preferedlanguages'))),
@@ -96,40 +126,26 @@ function bacs_get_localized_name($task) {
 /**
  * Gets the statement URL for a task in the best available language.
  *
- * Uses the same priority as bacs_get_localized_name(): interface language, then
- * the admin's preferred languages, then C (author default), then ru, then the
- * first available. Returns $task->statement_url when there is no multilingual data.
+ * Selects from the same filtered links shown on the task and statement pages:
+ * interface language, then the admin's preferred languages, then C, then ru,
+ * then the first available. Uses the legacy URL without multilingual data.
  *
  * @param object $task Task object (expects ->statement_url and ->statement_urls)
  * @return string Statement URL
  */
 function bacs_get_localized_statement_url($task) {
-    $url = $task->statement_url;
+    $urls = array_column(bacs_get_statement_urls($task), 'url', 'lang');
+    if (empty($urls)) {
+        return $task->statement_url ?? '';
+    }
 
-    if (isset($task->statement_urls) && $task->statement_urls !== '' && $task->statement_urls !== 'null') {
-        $urls = is_string($task->statement_urls) ? json_decode($task->statement_urls, true) : $task->statement_urls;
-
-        if (!empty($urls)) {
-            $prefs = array_filter(explode(',', (string) get_config('mod_bacs', 'preferedlanguages')));
-            $order = array_merge([current_language()], $prefs, ['C', 'ru']);
-
-            $found = null;
-            foreach ($order as $lang) {
-                if (isset($urls[$lang])) {
-                    $found = $urls[$lang];
-                    break;
-                }
-            }
-
-            if ($found === null) {
-                $found = reset($urls);
-            }
-
-            if ($found !== false && $found !== null && $found !== '') {
-                $url = $found;
-            }
+    $prefs = array_filter(explode(',', (string) get_config('mod_bacs', 'preferedlanguages')));
+    $order = array_merge([current_language()], $prefs, ['C', 'ru']);
+    foreach ($order as $lang) {
+        if (isset($urls[strtoupper($lang)])) {
+            return $urls[strtoupper($lang)];
         }
     }
 
-    return $url;
+    return reset($urls);
 }

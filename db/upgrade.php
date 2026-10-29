@@ -903,7 +903,7 @@ function xmldb_bacs_upgrade($oldversion) {
         }
 
         // Bacs savepoint reached.
-        upgrade_mod_savepoint(true, 2025061500, modname: 'bacs');
+        upgrade_mod_savepoint(true, 2025061500, 'bacs');
     }
 
     if ($oldversion < 2025073000) {

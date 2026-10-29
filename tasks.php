@@ -70,30 +70,9 @@ foreach ($contest->tasks as $task) {
 
     $tasklisttask->show_max_points_setting = !empty($contest->bacs->show_max_points);
 
-    // getting preferred languages from module settings
-    $preferedlanguages = explode(',', get_config('mod_bacs', 'preferedlanguages'));
-    $preferedlanguages = array_filter($preferedlanguages); // remove empty values
-
-    $tasklisttask->statement_url = $task->statement_url;
-
-    if (!isset($task->statement_urls) || $task->statement_urls == "null") {
-        $task->statement_urls = json_encode(["ru" => $task->statement_url]);
-    }
-
-    if(isset($task->statement_urls)) {
-        $tasklisttask->statement_urls = is_string($task->statement_urls) ? json_decode($task->statement_urls, true) : $task->statement_urls;
-        
-        $tasklisttask->is_multi_statements = empty($tasklisttask->statement_urls) ? false : count($tasklisttask->statement_urls) > 0;
-
-        if ($tasklisttask->is_multi_statements) {
-            $tasklisttask->statement_urls = bacs_filter_multilingual_data($tasklisttask->statement_urls, $preferedlanguages, 'url');
-
-            if (count($preferedlanguages) == 1) {
-                $tasklisttask->is_multi_statements = false;
-                $tasklisttask->statement_url = bacs_get_localized_statement_url($task);
-            }
-        }
-    }
+    $tasklisttask->statement_urls = bacs_get_statement_urls($task);
+    $tasklisttask->is_multi_statements = count($tasklisttask->statement_urls) > 1;
+    $tasklisttask->statement_url = bacs_get_localized_statement_url($task);
 
     $tasklisttask->statement_format = $task->statement_format;
     $tasklisttask->name = bacs_get_localized_name($task);

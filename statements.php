@@ -33,19 +33,15 @@ foreach ($contest->tasks as $task) {
 
     $stmt_task->name = bacs_get_localized_name($task);
 
-    if (!isset($task->statement_urls) || $task->statement_urls == "null") {
-        $urls_assoc = ["ru" => $task->statement_url];
-    } else {
-        $urls_assoc = is_string($task->statement_urls) ? json_decode($task->statement_urls, true) : $task->statement_urls;
-    }
-
+    $statement_urls = bacs_get_statement_urls($task);
     $statements_list = [];
     $default_embed_url = "";
     // Single source of truth for the default active statement language.
     $final_url = bacs_get_localized_statement_url($task);
 
-    if (!empty($urls_assoc)) {
-        foreach ($urls_assoc as $lang => $url) {
+    if (!empty($statement_urls)) {
+        foreach ($statement_urls as $statement) {
+            $url = $statement['url'];
             $format = strtolower($task->statement_format);
             if (preg_match('/\.(doc|docx)$/i', $url)) $format = 'doc';
 
@@ -59,24 +55,11 @@ foreach ($contest->tasks as $task) {
             }
 
             $statements_list[] = [
-                'lang' => strtoupper($lang),
+                'lang' => $statement['lang'],
                 'embed_url' => $embed_url,
                 'is_active' => $is_active
             ];
         }
-    }
-
-    if (empty($default_embed_url)) {
-        $format = strtolower($task->statement_format);
-        $default_embed_url = ($format === 'doc' || $format === 'docx')
-            ? "https://docs.google.com/viewer?url=" . urlencode($task->statement_url) . "&embedded=true"
-            : $task->statement_url;
-
-        $statements_list[] = [
-            'lang' => 'RU',
-            'embed_url' => $default_embed_url,
-            'is_active' => true
-        ];
     }
 
     $stmt_task->statements_list = $statements_list;
