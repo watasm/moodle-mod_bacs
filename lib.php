@@ -191,14 +191,18 @@ function bacs_delete_instance($id) {
         return false;
     }
 
-    bacs_delete_submits($bacs->id, 0 /* all users */);
-    $DB->delete_records("bacs_tasks_to_contests", ['contest_id' => $bacs->id]);
+    $transaction = $DB->start_delegated_transaction();
 
-    $result = true;
-    if (!$DB->delete_records("bacs", ["id" => $bacs->id])) {
-        $result = false;
+    try {
+        bacs_delete_submits($bacs->id, 0 /* all users */);
+        $DB->delete_records("bacs_tasks_to_contests", ['contest_id' => $bacs->id]);
+
+        $result = $DB->delete_records("bacs", ["id" => $bacs->id]);
+        $transaction->allow_commit();
+        return $result;
+    } catch (\Throwable $e) {
+        $transaction->rollback($e);
     }
-    return $result;
 }
 
 /**
@@ -213,64 +217,47 @@ function bacs_delete_instance($id) {
 function bacs_delete_submits($contestid, $userid, $submitid = 0) {
     global $DB;
 
-    if ($contestid == 0 && $userid == 0 && $submitid == 0) {
+    $conditions = [];
+    if ($contestid > 0) {
+        $conditions['contest_id'] = $contestid;
+    }
+    if ($userid > 0) {
+        $conditions['user_id'] = $userid;
+    }
+    if ($submitid > 0) {
+        $conditions['id'] = $submitid;
+    }
+
+    if (empty($conditions)) {
         throw new Exception(
             "Contest ID, user ID and submit ID cannot be zero at the same time. " .
             "Total deletion of all stored submits must be a mistake or a specially tracked action."
         );
     }
 
-    // ...prepare conditions.
-    $conditions = [];
-    if ($contestid > 0) {
-        $conditions[] = "bs.contest_id = $contestid";
-    }
-    if ($userid > 0) {
-        $conditions[] = "bs.user_id = $userid";
-    }
-    if ($submitid > 0) {
-        $conditions[] = "bs.id = $submitid";
-    }
+    $transaction = $DB->start_delegated_transaction();
+    try {
+        $changedcontests = [];
 
-    $sqlconditions = implode(" AND ", $conditions);
+        // Use bounded batches and portable DML instead of MySQL-specific DELETE JOIN.
+        while ($submitstodelete = $DB->get_records('bacs_submits', $conditions, 'id ASC', 'id, contest_id', 0, 1000)) {
+            $submitids = array_keys($submitstodelete);
+            foreach ($submitstodelete as $submit) {
+                $changedcontests[$submit->contest_id] = true;
+            }
 
-    // ...request changed contests.
-    $sql = "SELECT id, contest_id
-              FROM {bacs_submits} bs
-             WHERE $sqlconditions";
+            $DB->delete_records_list('bacs_submits_tests_output', 'submit_id', $submitids);
+            $DB->delete_records_list('bacs_submits_tests', 'submit_id', $submitids);
+            $DB->delete_records_list('bacs_submits', 'id', $submitids);
+        }
 
-    $submitstodelete = $DB->get_records_sql($sql);
-    $changedcontests = [];
-    foreach ($submitstodelete as $cursubmit) {
-        $changedcontests[$cursubmit->contest_id] = true;
-    }
+        foreach ($changedcontests as $contestid => $v) {
+            bacs_rebuild_all_standings($contestid);
+        }
 
-    // ...delete test outputs.
-    $sql = "DELETE bsto
-              FROM {bacs_submits_tests_output} bsto
-         LEFT JOIN {bacs_submits} bs ON bs.id = bsto.submit_id
-             WHERE $sqlconditions";
-
-    $DB->execute($sql);
-
-    // ...delete tests.
-    $sql = "DELETE bst
-              FROM {bacs_submits_tests} bst
-         LEFT JOIN {bacs_submits} bs ON bs.id = bst.submit_id
-             WHERE $sqlconditions";
-
-    $DB->execute($sql);
-
-    // ...delete submits.
-    $sql = "DELETE bs
-              FROM {bacs_submits} bs
-             WHERE $sqlconditions";
-
-    $DB->execute($sql);
-
-    // ...update standings.
-    foreach ($changedcontests as $contestid => $v) {
-        bacs_rebuild_all_standings($contestid);
+        $transaction->allow_commit();
+    } catch (\Throwable $e) {
+        $transaction->rollback($e);
     }
 }
 
