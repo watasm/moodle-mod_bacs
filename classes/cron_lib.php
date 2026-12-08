@@ -237,13 +237,31 @@ class cron_lib
             $syncid = $checkingresult->id;
             $submitid = $syncidtosubmitid[$syncid];
 
-            if (!property_exists($checkingresult, 'buildResult')) {
+            $buildstatus = $checkingresult->buildResult->status ?? null;
+            if ($buildstatus === null) {
                 continue;
             }
-            if ($checkingresult->buildResult->status == "PENDING") {
-                // Check running submit next time.
-                unset($submits[$submitid]);
-                continue;
+
+            switch ($buildstatus) {
+                case 'PENDING':
+                case 'QUEUED':
+                case 'SENT_TO_BROKER':
+                case 'BROKER_PUBLISH_FAILED':
+                case 'CALLBACK_FAILED':
+                case 'SUBMIT_PREPARATION_FAILED':
+                    // Sybon can retry these checks, so keep polling for the final verdict.
+                    unset($submits[$submitid]);
+                    continue 2;
+                case 'OK':
+                    $verdict = VERDICT_ACCEPTED;
+                    break;
+                case 'FAILED':
+                    $verdict = VERDICT_COMPILE_ERROR;
+                    break;
+                case 'SERVER_ERROR':
+                default:
+                    $verdict = VERDICT_SERVER_ERROR;
+                    break;
             }
 
             $transaction = $DB->start_delegated_transaction();
@@ -251,30 +269,20 @@ class cron_lib
             $maxtimeused = 0;
             $maxmemoryused = 0;
             $testnumfailed = null;
-            $pretest = true;
-            $pretestfailed = false;
-            $testfailedverdict = null;
-            $failed = false;
+            $testsinfo = [];
+            $testsinfooutput = [];
 
-            $testgroups = $checkingresult->testGroupResults;
-            if ($testgroups) {
-                $testsinfo = [];
-                $testsinfooutput = [];
-
-                $testid = 0 - 1;
-                foreach ($testgroups as $testgroup) {
-                    if ($testgroup->internalId != "pre") {
-                        $pretest = false;
-                    }
-
-                    foreach ($testgroup->testResults as $testresult) {
+            if ($verdict === VERDICT_ACCEPTED) {
+                $testid = -1;
+                foreach ($checkingresult->testGroupResults ?? [] as $testgroup) {
+                    foreach ($testgroup->testResults ?? [] as $testresult) {
                         $testid++;
 
-                        $timeused = $testresult->resourceUsage->timeUsageMillis;
-                        $memoryused = $testresult->resourceUsage->memoryUsageBytes;
+                        $timeused = $testresult->resourceUsage->timeUsageMillis ?? null;
+                        $memoryused = $testresult->resourceUsage->memoryUsageBytes ?? null;
 
-                        $maxtimeused = max($maxtimeused, $timeused);
-                        $maxmemoryused = max($maxmemoryused, $memoryused);
+                        $maxtimeused = max($maxtimeused, $timeused ?? 0);
+                        $maxmemoryused = max($maxmemoryused, $memoryused ?? 0);
 
                         $testinfo = new stdClass();
                         $testinfo->submit_id = $submitid;
@@ -285,7 +293,7 @@ class cron_lib
 
                         $testsinfo[] = $testinfo;
 
-                        if (property_exists($testresult, 'actualResult')) {
+                        if (isset($testresult->actualResult)) {
                             $testinfooutput = new stdClass();
                             $testinfooutput->submit_id = $submitid;
                             $testinfooutput->test_id = $testid;
@@ -294,45 +302,28 @@ class cron_lib
                             $testsinfooutput[] = $testinfooutput;
                         }
 
-                        if ($testinfo->status_id != VERDICT_ACCEPTED) {
-                            if (!$failed) {
-                                $failed = true;
-                                $testnumfailed = $testid;
-                                $testfailedverdict = $testinfo->status_id;
-                            }
-                            if ($pretest) {
-                                $pretestfailed = true;
-                            }
+                        if ($testnumfailed === null && $testinfo->status_id !== VERDICT_ACCEPTED) {
+                            $testnumfailed = $testid;
+                            $verdict = $testinfo->status_id;
                         }
                     }
                 }
-
-                // Cleanup possible previous tests info.
-                $DB->delete_records('bacs_submits_tests', ['submit_id' => $submitid]);
-                $DB->delete_records('bacs_submits_tests_output', ['submit_id' => $submitid]);
-
-                $DB->insert_records('bacs_submits_tests', $testsinfo);
-                $DB->insert_records('bacs_submits_tests_output', $testsinfooutput);
             }
+
+            // Replace test data from any previous judging run.
+            $DB->delete_records('bacs_submits_tests', ['submit_id' => $submitid]);
+            $DB->delete_records('bacs_submits_tests_output', ['submit_id' => $submitid]);
+            $DB->insert_records('bacs_submits_tests', $testsinfo);
+            $DB->insert_records('bacs_submits_tests_output', $testsinfooutput);
 
             $submit = new stdClass();
             $submit->id = $submitid;
-
-            if ($checkingresult->buildResult->status == "FAILED") {
-                $submit->result_id = VERDICT_COMPILE_ERROR;
-            } else if ($checkingresult->buildResult->status == "SERVER_ERROR") {
-                $submit->result_id = VERDICT_SERVER_ERROR;
-            } else if (is_null($testnumfailed)) {
-                $submit->result_id = VERDICT_ACCEPTED;
-            } else {
-                $submit->result_id = $testfailedverdict;
-            }
-
+            $submit->result_id = $verdict;
             $submit->test_num_failed = $testnumfailed;
             $submit->points = 0;
 
             // Decode and convert to UTF-8.
-            $submit->info = base64_decode($checkingresult->buildResult->output);
+            $submit->info = base64_decode($checkingresult->buildResult->output ?? '');
             $mostlikelyencoding = mb_detect_encoding($submit->info, ['UTF-8', 'ASCII']);
             $submit->info = mb_convert_encoding($submit->info, 'UTF-8', $mostlikelyencoding);
 
