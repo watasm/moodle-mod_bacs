@@ -1,0 +1,61 @@
+<div id="submit_judging_details_{{submit_id}}" data-judge-attempt="{{judge_attempt}}"
+    data-refresh-message="{{#str}} ws_offline_fallback, mod_bacs {{/str}}">
+    {{#compiler_info}}
+        <br><b>{{#str}}compilermessage, mod_bacs{{/str}}</b>: <br><pre>{{compiler_info}}</pre>
+    {{/compiler_info}}
+
+    {{#pretests_present}}
+        <table class="cwidetable table-pretests table-bordered">
+            <thead>
+                <tr class="text-nowrap">
+                    <th class="header c0" scope="col"> {{#str}} pretest,        mod_bacs {{/str}} </th>
+                    <th class="header c1" scope="col"> {{#str}} input,          mod_bacs {{/str}} </th>
+                    <th class="header c2" scope="col"> {{#str}} outputexpected, mod_bacs {{/str}} </th>
+                    <th class="header c3" scope="col"> {{#str}} outputreal,     mod_bacs {{/str}} </th>
+                    <th class="header c4" scope="col"> {{#str}} verdict,        mod_bacs {{/str}} </th>
+                    <th class="header c5 lastcol" scope="col"> {{#str}} actions,        mod_bacs {{/str}} </th>
+                </tr>
+            </thead>
+            <tbody>
+                {{#pretests}}
+                    <tr class="{{verdict_css_class}}">
+                        <td class="header c0"         scope="col"> {{test_id_natural}}     </td>
+                        <td class="header c1"         scope="col"> <pre>{{input}}</pre>    </td>
+                        <td class="header c2"         scope="col"> <pre>{{expected}}</pre> </td>
+                        <td class="header c3"         scope="col"> <pre>{{output}}</pre>   </td>
+                        <td class="header c4"         scope="col"> {{verdict_formatted}}   </td>
+
+                        <td class="header c5 lastcol" scope="col">
+                            <a href='results_diff.php?id={{coursemodule_id}}&submit_id={{submit_id}}&pretest_id={{test_id}}'>
+                                <button class="btn btn-success"> {{#str}} compare, mod_bacs {{/str}} </button>
+                            </a>
+                        </td>
+                    </tr>
+                {{/pretests}}
+            </tbody>
+        </table>
+    {{/pretests_present}}
+
+    {{#tests_present}}
+        <table class="table-bordered table-tests">
+            <thead>
+                <tr>
+                    <td><b>{{#str}} test,    mod_bacs {{/str}}</b></td>
+                    <td><b>{{#str}} verdict, mod_bacs {{/str}}</b></td>
+                    <td><b>{{#str}} time,    mod_bacs {{/str}}</b></td>
+                    <td><b>{{#str}} memory,  mod_bacs {{/str}}</b></td>
+                </tr>
+            </thead>
+            <tbody>
+                {{#tests}}
+                    <tr class="{{verdict_css_class}}">
+                        <td>{{test_id_natural}}       </td>
+                        <td>{{verdict_formatted}}     </td>
+                        <td>{{time_used_formatted}}   </td>
+                        <td>{{memory_used_formatted}} </td>
+                    </tr>
+                {{/tests}}
+            </tbody>
+        </table>
+    {{/tests_present}}
+</div>

@@ -29,8 +29,9 @@ To enable real-time updates for submissions without page reloads, you need to co
    BACS_WS_SECRET=your_copied_secret_key_here
    MOODLE_URL=http://localhost:8000
    ALLOWED_ORIGIN=*
-   WORKER_INTERVAL=2000
+   WORKER_INTERVAL=10000
    ```
+   Use Moodle's configured site URL for `MOODLE_URL` and make sure the broker can reach it.
 5. Start the server:
    For development/testing:
    ```bash
@@ -43,7 +44,10 @@ To enable real-time updates for submissions without page reloads, you need to co
    pm2 save
    pm2 startup
    ```
-6. Finally, return to the Moodle settings page and fill in the **WebSocket URL (Public)** field with your broker's URL (e.g., `http://your-server-ip:3000` or `wss://your-domain.com/ws`).
+6. Set **WebSocket URL (Public)** to the broker's browser-facing HTTP(S) origin (e.g., `https://ws.your-domain.com`).
+7. Set **WebSocket URL (Internal API)** to the broker's private webhook URL (e.g., `http://localhost:3000/internal/notify`). Moodle sends final results to this endpoint. The worker interval controls the fallback poll for watched submissions.
+
+   With the public URL configured, a visible personal results page also checks up to 100 listed submissions every 30 seconds. If the broker is offline, a visible task list with pending submissions checks Moodle at the same interval.
 
 ### Creating contest:
 

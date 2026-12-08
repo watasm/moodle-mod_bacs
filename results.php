@@ -29,14 +29,35 @@ use mod_bacs\output\results_submit;
 require_once(dirname(dirname(dirname(__FILE__))) . '/config.php');
 require_once(dirname(__FILE__) . '/lib.php');
 require_once(dirname(__FILE__) . '/utils.php');
+require_once(__DIR__ . '/submit_verdicts.php');
 
 require_login();
 
+$watchids = optional_param('submit_updates', '', PARAM_RAW_TRIMMED);
+$readgroup = $watchids !== '' ? optional_param('status_group', null, PARAM_INT) : null;
 $contest = new contest();
 $contest->pageisallowedforisolatedparticipantbacs = true;
-$contest->initialize_page();
+$contest->initialize_page('', $readgroup);
 
 $contest->pageurlbacs = new moodle_url('/mod/bacs/results.php', ['id' => $contest->coursemodule->id]);
+
+if ($watchids !== '') {
+    $ids = explode(',', $watchids);
+    if (count($ids) > 100 || !preg_match('/\A[0-9]+(?:,[0-9]+)*\z/', $watchids)) {
+        http_response_code(400);
+        exit;
+    }
+
+    $scope = ['contest_id' => $contest->bacs->id, 'user_id' => $USER->id];
+    if ($contest->currentgroupidbacs != 0) {
+        $scope['group_id'] = $contest->currentgroupidbacs;
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    $ids = array_unique(array_map('intval', $ids));
+    echo json_encode(bacs_get_finished_submit_updates($ids, $scope));
+    exit;
+}
 
 print $OUTPUT->header();
 
@@ -109,6 +130,7 @@ $submits = $DB->get_records('bacs_submits', $conditions, 'submit_time DESC');
 // ...setup and render submits.
 $results = new results($contest);
 $results->configure([
+    'watch_submit_updates' => $targetuserid == $USER->id,
     'show_full_task_names' => false,
 
     'show_dates_at_separate_rows' => true,

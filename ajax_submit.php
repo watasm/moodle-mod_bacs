@@ -29,7 +29,12 @@ try {
     $contest = new \mod_bacs\contest();
     $contest->queryparamsbacs = (object)['id' => $cmid];
     $contest->pageisallowedforisolatedparticipantbacs = true; 
-    $contest->initialize_page();
+    $contest->initialize_page('', optional_param('submit_group', null, PARAM_INT));
+
+    $restriction = bacs_submit_restriction($contest, $contest->get_contest_task_by_task_id($task_id));
+    if ($restriction) {
+        throw new moodle_exception($restriction, 'mod_bacs');
+    }
 
     $recenttime = time() - 60;
     
@@ -46,27 +51,7 @@ try {
         die(json_encode(['status' => 'error', 'msg' => 'Submissions spam penalty']));
     }
 
-    $record = new stdClass();
-    $record->user_id = $USER->id;
-    $record->contest_id = $contest->bacs->id;
-    $record->group_id = $contest->currentgroupidbacs;
-    $record->task_id = $task_id;
-    $record->lang_id = $lang_id;
-    $record->source = $source;
-    $record->result_id = 1; // PENDING
-    $record->submit_time = time();
-
-    $submitid = $DB->insert_record('bacs_submits', $record);
-
-    $task = new \mod_bacs\task\sybon_submits_processing();
-	$task->set_custom_data(['singleton' => 1]);
-	$task->set_next_run_time(time());
-	\core\task\manager::reschedule_or_queue_adhoc_task($task);
-    
-    if ($contest->bacs->detect_incidents == 1) {
-        bacs_mark_submit_for_incidents_recalc($submitid, $contest->bacs->id);
-    }
-
+    $submitid = bacs_queue_submission($contest, $task_id, $lang_id, $source);
     echo json_encode(['status' => 'ok', 'submit_id' => $submitid]);
 
 } catch (Exception $e) {

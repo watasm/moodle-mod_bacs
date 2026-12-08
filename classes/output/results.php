@@ -48,6 +48,10 @@ class results implements renderable, templatable {
      * @var mixed
      */
     public $coursemoduleidbacs = null;
+    /** @var int */
+    private $contestid;
+    /** @var int */
+    private $groupid;
     /**
      * @var mixed
      */
@@ -82,6 +86,7 @@ class results implements renderable, templatable {
             'show_submit_actions_panel' => false,
 
             'show_detailed_info' => false,
+            'watch_submit_updates' => false,
 
             'show_column_collapse' => true,
             'show_column_n'        => true,
@@ -99,6 +104,8 @@ class results implements renderable, templatable {
         // ...load default parameters from the contest.
         $this->usercapabilitiesbacs = $contest->usercapabilitiesbacs;
         $this->coursemoduleidbacs = $contest->coursemodule->id;
+        $this->contestid = $contest->bacs->id;
+        $this->groupid = (int)$contest->currentgroupidbacs;
 
         $this->config->show_column_points = $contest->get_show_points();
 
@@ -166,6 +173,8 @@ class results implements renderable, templatable {
 
         $data->contest_tasks   = $this->contesttasksbacs;
         $data->coursemodule_id = $this->coursemoduleidbacs;
+        $data->contest_id = $this->contestid;
+        $data->group_id = $this->groupid;
 
         $data->rcfg_show_detailed_info             = $this->config->show_detailed_info;
         $data->rcfg_provide_submit_links_in_header = $this->config->provide_submit_links_in_header;
@@ -195,6 +204,7 @@ class results implements renderable, templatable {
             $data->submits[] = $cursubmit->export_for_template();
         }
 
-        return $data;
+        $wsconfig = $this->config->watch_submit_updates ? bacs_submit_ws_config() : [];
+        return (object)((array)$data + $wsconfig);
     }
 }

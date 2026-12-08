@@ -948,5 +948,15 @@ function xmldb_bacs_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026051800, 'bacs');
     }
 
+    if ($oldversion < 2026120800) {
+        $table = new xmldb_table('bacs_submits');
+        $field = new xmldb_field('judge_attempt', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '1',
+            'sync_submit_id');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        upgrade_mod_savepoint(true, 2026120800, 'bacs');
+    }
+
     return true;
 }

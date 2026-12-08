@@ -44,6 +44,8 @@ class results_submit {
      * @var mixed
      */
     public $resultidbacs = 0;
+    /** @var int */
+    public $judgeattempt = 1;
     /**
      * @var mixed
      */
@@ -200,6 +202,7 @@ class results_submit {
         $this->points         = $dbsubmit->points;
         $this->submitidbacs   = $dbsubmit->id;
         $this->resultidbacs   = $dbsubmit->result_id;
+        $this->judgeattempt = $dbsubmit->judge_attempt ?? 1;
 
         $this->compilerinfobacs  = (property_exists($dbsubmit, 'info') ? $dbsubmit->info : '');
         $this->source            = (property_exists($dbsubmit, 'source') ? $dbsubmit->source : '');
@@ -420,6 +423,8 @@ class results_submit {
         $data->submit_time     = $this->submittimebacs;
         $data->source          = $this->source;
         $data->result_id       = $this->resultidbacs;
+        $data->judge_attempt = $this->judgeattempt;
+        $data->is_pending = $this->resultidbacs == VERDICT_PENDING || $this->resultidbacs == VERDICT_RUNNING;
         $data->points          = $this->points;
         $data->idx             = $this->idx;
         $data->submit_id       = $this->submitidbacs;

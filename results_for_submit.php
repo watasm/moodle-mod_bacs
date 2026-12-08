@@ -29,16 +29,17 @@ use mod_bacs\output\results_submit;
 require_once(dirname(dirname(dirname(__FILE__))) . '/config.php');
 require_once(dirname(__FILE__) . '/lib.php');
 require_once(dirname(__FILE__) . '/utils.php');
+require_once(__DIR__ . '/submit_verdicts.php');
 
 require_login();
 
+$judgingdetails = optional_param('judging_details', false, PARAM_BOOL);
+$readgroup = $judgingdetails ? optional_param('status_group', null, PARAM_INT) : null;
 $contest = new contest();
 $contest->pageisallowedforisolatedparticipantbacs = true;
-$contest->initialize_page();
+$contest->initialize_page('', $readgroup);
 
 $contest->pageurlbacs = new moodle_url('/mod/bacs/results_for_submit.php', ['id' => $contest->coursemodule->id]);
-
-print $OUTPUT->header();
 
 // ...setup targets.
 $contest->register_query_param('submit_id', 0, PARAM_INT);
@@ -52,6 +53,33 @@ $contest->require_capability_for_exact_submit($submitid);
 $submit = $DB->get_record('bacs_submits', ['id' => $submitid], '*', MUST_EXIST);
 $targettaskid = $submit->task_id;
 $targetuserid = $submit->user_id;
+
+if ($judgingdetails) {
+    $attempt = required_param('judge_attempt', PARAM_INT);
+    if ($attempt != $submit->judge_attempt || in_array((int)$submit->result_id, [VERDICT_PENDING, VERDICT_RUNNING], true)) {
+        http_response_code(409);
+        exit;
+    }
+
+    $details = new results_submit();
+    $details->coursemoduleidbacs = $contest->coursemodule->id;
+    $details->load_from($submit, $contest, true);
+
+    // A rejudge can start between reading the submission and reading its tests.
+    if (!$DB->record_exists('bacs_submits', [
+        'id' => $submitid, 'judge_attempt' => $attempt, 'result_id' => $submit->result_id,
+    ])) {
+        http_response_code(409);
+        exit;
+    }
+
+    header('Content-Type: text/html; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo $OUTPUT->render_from_template('mod_bacs/partials/submit_judging_details', $details->export_for_template());
+    exit;
+}
+
+print $OUTPUT->header();
 
 // ...contest header.
 $contest->aceeditorshownbacs = true;
@@ -67,6 +95,7 @@ print "<a href='results.php?id=" . $contest->coursemodule->id . "&user_id=$targe
 // ...setup and render submits.
 $results = new results($contest);
 $results->configure([
+    'watch_submit_updates' => $targetuserid == $USER->id,
     'show_detailed_info' => true,
     'can_be_collapsed' => false,
     'solutions_can_be_collapsed' => false,

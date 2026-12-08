@@ -46,7 +46,8 @@
         {{/show_date_at_separate_row}}
 
         <tr
-                id="submit_row_{{submit_id}}"
+                id="submit_row_{{submit_id}}" data-judge-attempt="{{judge_attempt}}"
+                {{#is_pending}}data-bacs-pending-submit-id="{{submit_id}}"{{/is_pending}}
                 class="{{verdict_css_class}} {{collapsed_class_header}} {{#rcfg_can_be_collapsed}}cursor-pointer{{/rcfg_can_be_collapsed}}"
                 title="{{task_letter}}. {{task_name}}"
                 {{#rcfg_can_be_collapsed}}
@@ -202,64 +203,7 @@
                     {{/ace_editor_used}}
                     
 
-                    {{#compiler_info}}
-                        <br><b>{{#str}}compilermessage, mod_bacs{{/str}}</b>: <br><pre>{{compiler_info}}</pre>
-                    {{/compiler_info}}
-
-                    {{#pretests_present}}
-                        <table class="cwidetable table-pretests table-bordered">
-                            <thead>
-                                <tr class="text-nowrap">
-                                    <th class="header c0" scope="col"> {{#str}} pretest,        mod_bacs {{/str}} </th>
-                                    <th class="header c1" scope="col"> {{#str}} input,          mod_bacs {{/str}} </th>
-                                    <th class="header c2" scope="col"> {{#str}} outputexpected, mod_bacs {{/str}} </th>
-                                    <th class="header c3" scope="col"> {{#str}} outputreal,     mod_bacs {{/str}} </th>
-                                    <th class="header c4" scope="col"> {{#str}} verdict,        mod_bacs {{/str}} </th>
-                                    <th class="header c5 lastcol" scope="col"> {{#str}} actions,        mod_bacs {{/str}} </th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {{#pretests}}
-                                    <tr class="{{verdict_css_class}}">
-                                        <td class="header c0"         scope="col"> {{test_id_natural}}     </td>
-                                        <td class="header c1"         scope="col"> <pre>{{input}}</pre>    </td>
-                                        <td class="header c2"         scope="col"> <pre>{{expected}}</pre> </td>
-                                        <td class="header c3"         scope="col"> <pre>{{output}}</pre>   </td>
-                                        <td class="header c4"         scope="col"> {{verdict_formatted}}   </td>
-
-                                        <td class="header c5 lastcol" scope="col">
-                                            <a href='results_diff.php?id={{coursemodule_id}}&submit_id={{submit_id}}&pretest_id={{test_id}}'>
-                                                <button class="btn btn-success"> {{#str}} compare, mod_bacs {{/str}} </button>
-                                            </a>
-                                        </td>
-                                    </tr>
-                                {{/pretests}}
-                            </tbody>
-                        </table>
-                    {{/pretests_present}}
-
-                    {{#tests_present}}
-                        <table class="table-bordered table-tests">
-                            <thead>
-                                <tr>
-                                    <td><b>{{#str}} test,    mod_bacs {{/str}}</b></td>
-                                    <td><b>{{#str}} verdict, mod_bacs {{/str}}</b></td>
-                                    <td><b>{{#str}} time,    mod_bacs {{/str}}</b></td>
-                                    <td><b>{{#str}} memory,  mod_bacs {{/str}}</b></td>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {{#tests}}
-                                    <tr class="{{verdict_css_class}}">
-                                        <td>{{test_id_natural}}       </td>
-                                        <td>{{verdict_formatted}}     </td>
-                                        <td>{{time_used_formatted}}   </td>
-                                        <td>{{memory_used_formatted}} </td>
-                                    </tr>
-                                {{/tests}}
-                            </tbody>
-                        </table>
-                    {{/tests_present}}
+                    {{> mod_bacs/partials/submit_judging_details}}
                 </div>
             </td>
         </tr>
@@ -270,44 +214,96 @@
 </table>
 
 {{#ws_url}}
-<script src="{{ws_url}}/socket.io/socket.io.js"></script>
 <script>
-    document.addEventListener("DOMContentLoaded", function() {
-        const socket = io('{{ws_url}}', {
-            auth: { token: '{{ws_jwt}}' }
-        });
+    let pollOffset = 0;
+    let pollingResults = false;
+    async function pollSubmissions() {
+        if (pollingResults || document.hidden) return;
+        const rows = document.querySelectorAll('tr[id^="submit_row_"]');
+        if (!rows.length) return;
 
-        socket.on('connect', () => {
-            console.log('Connected to BACS WS Broker!');
-            
-            const pendingRows = document.querySelectorAll('tr.verdict-none[id^="submit_row_"]');
-            if (pendingRows.length > 0) {
-                const submitIds = Array.from(pendingRows).map(row => {
-                    return parseInt(row.id.replace('submit_row_', ''));
-                });
-                
-                socket.emit('watch_submits', submitIds);
+        if (pollOffset >= rows.length) pollOffset = 0;
+        const batch = Array.from(rows).slice(pollOffset, pollOffset + 100);
+        const ids = batch.map(row => row.id.slice('submit_row_'.length));
+        pollingResults = true;
+        try {
+            const url = new URL('results.php', window.location.href);
+            url.searchParams.set('id', '{{coursemodule_id}}');
+            url.searchParams.set('submit_updates', ids.join(','));
+            url.searchParams.set('status_group', '{{group_id}}');
+            const updates = await window.bacsReadUpdate(url, response => response.json());
+            for (const update of updates) {
+                const row = document.getElementById('submit_row_' + update.submit_id);
+                if (row && (row.hasAttribute('data-bacs-pending-submit-id') ||
+                        update.judge_attempt > Number(row.dataset.judgeAttempt))) {
+                    window.bacsReceiveSubmitUpdate(update);
+                }
             }
-        });
+        } catch (error) {
+            // The next poll can recover after a connection problem.
+        } finally {
+            pollOffset += batch.length;
+            pollingResults = false;
+        }
+    }
 
-        socket.on('submit_update', (data) => {
-            const row = document.getElementById('submit_row_' + data.submit_id);
-            if (row) {
-                row.className = data.verdict_css_class + (row.classList.contains('collapsed') ? ' collapsed cursor-pointer' : ' cursor-pointer');
-                
-                const verdictEl = document.getElementById('submit_verdict_' + data.submit_id);
-                if (verdictEl) verdictEl.innerHTML = data.verdict_formatted;
-                
-                const pointsEl = document.getElementById('submit_points_' + data.submit_id);
-                if (pointsEl) pointsEl.innerHTML = data.points;
-                
-                const timeEl = document.getElementById('submit_time_' + data.submit_id);
-                if (timeEl) timeEl.innerHTML = data.time_formatted;
-                
-                const memEl = document.getElementById('submit_memory_' + data.submit_id);
-                if (memEl) memEl.innerHTML = data.memory_formatted;
+    setInterval(pollSubmissions, 30000);
+    document.addEventListener('visibilitychange', pollSubmissions);
+
+    async function refreshJudgingDetails(row, details, update, retry = true) {
+        if (Number(row.dataset.judgeAttempt) !== update.judge_attempt) return;
+        try {
+            const url = new URL('results_for_submit.php', window.location.href);
+            url.searchParams.set('id', '{{coursemodule_id}}');
+            url.searchParams.set('submit_id', update.submit_id);
+            url.searchParams.set('status_group', '{{group_id}}');
+            url.searchParams.set('judging_details', '1');
+            url.searchParams.set('judge_attempt', update.judge_attempt);
+            const html = await window.bacsReadUpdate(url, response => response.text());
+            const page = new DOMParser().parseFromString(html, 'text/html');
+            const fragment = page.getElementById(details.id);
+            if (!fragment || Number(fragment.dataset.judgeAttempt) !== update.judge_attempt) {
+                throw new Error('Judging details were unavailable');
             }
-        });
+            if (Number(row.dataset.judgeAttempt) === update.judge_attempt) details.replaceWith(fragment);
+        } catch (error) {
+            if (Number(row.dataset.judgeAttempt) !== update.judge_attempt) return;
+            if (retry) {
+                setTimeout(() => refreshJudgingDetails(row, details, update, false), 1000);
+            } else {
+                details.textContent = details.dataset.refreshMessage;
+            }
+        }
+    }
+
+    document.addEventListener('bacs:submit-update', function(event) {
+        const data = event.detail;
+        if (data.contest_id !== Number('{{contest_id}}')) return;
+
+        const row = document.getElementById('submit_row_' + data.submit_id);
+        if (!row || data.judge_attempt < Number(row.dataset.judgeAttempt)) return;
+        if (data.judge_attempt === Number(row.dataset.judgeAttempt) && !row.dataset.bacsPendingSubmitId) return;
+
+        const details = document.getElementById('submit_judging_details_' + data.submit_id);
+        if (details) details.replaceChildren();
+
+        row.dataset.judgeAttempt = data.judge_attempt;
+        delete row.dataset.bacsPendingSubmitId;
+        row.classList.remove('verdict-none', 'verdict-accepted', 'verdict-failed');
+        row.classList.add(data.verdict_css_class);
+        const cells = {
+            verdict: data.verdict_formatted,
+            points: data.points,
+            time: data.time_formatted,
+            memory: data.memory_formatted
+        };
+        for (const [field, value] of Object.entries(cells)) {
+            const element = document.getElementById('submit_' + field + '_' + data.submit_id);
+            if (element) element.textContent = value;
+        }
+
+        if (details) refreshJudgingDetails(row, details, data);
     });
 </script>
 {{/ws_url}}
+{{> mod_bacs/partials/submit_updates}}

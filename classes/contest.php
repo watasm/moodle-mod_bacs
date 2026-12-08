@@ -258,13 +258,14 @@ class contest {
     /**
      * This function
      * @param string $specificmode
+     * @param int|null $pagegroup Group of the originating page, without changing the active group
      * @return void
      * @throws coding_exception
      * @throws dml_exception
      * @throws moodle_exception
      * @throws require_login_exception
      */
-    public function initialize_page($specificmode = '') {
+    public function initialize_page($specificmode = '', $pagegroup = null) {
         global $DB, $PAGE;
 
         require_once(dirname(dirname(__FILE__)) . '/submit_verdicts.php');
@@ -310,10 +311,18 @@ class contest {
 
         $this->groupmode = groups_get_activity_groupmode($this->coursemodule);
         $this->groupsenabledbacs = ($this->groupmode != NOGROUPS);
-        $this->currentgroupidbacs = groups_get_activity_group($this->coursemodule, /* update */ true);
+        $this->allowedgroupsbacs = groups_get_activity_allowed_groups($this->coursemodule);
+        if ($pagegroup !== null && $this->groupsenabledbacs) {
+            $allgroups = $this->groupmode == VISIBLEGROUPS || $this->usercapabilitiesbacs->accessallgroups;
+            if ($pagegroup == 0 && !$allgroups) {
+                throw new moodle_exception('groupnotamember', 'group');
+            }
+            $this->currentgroupidbacs = $pagegroup;
+        } else {
+            $this->currentgroupidbacs = groups_get_activity_group($this->coursemodule, $pagegroup === null);
+        }
         $this->currentgroupidorzerobacs = ($this->groupsenabledbacs ? $this->currentgroupidbacs : 0);
         $this->currentgroupinfobacs = $this->get_group_info_by_group_id($this->currentgroupidbacs);
-        $this->allowedgroupsbacs = groups_get_activity_allowed_groups($this->coursemodule);
         $this->noavailablegroupsbacs = (count($this->allowedgroupsbacs) == 0);
 
         $this->usecurrentgroupsettingsbacs =
@@ -335,7 +344,7 @@ class contest {
         $currentgroupisforbidden =
             $this->groupsenabledbacs &&
             $this->currentgroupidbacs != 0 &&
-            !in_array($this->currentgroupidbacs, array_keys($this->allowedgroupsbacs));
+            !isset($this->allowedgroupsbacs[$this->currentgroupidbacs]);
 
         if ($currentgroupisforbidden) {
             throw new moodle_exception('groupnotamember', 'group');

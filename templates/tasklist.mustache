@@ -69,7 +69,8 @@
 
 <tbody id="tasks-accordion">
 {{#tasks}}
-    <tr id="task_row_{{task_id}}" class="{{tr_color_class}}">
+    <tr id="task_row_{{task_id}}" data-task-id="{{task_id}}" class="{{tr_color_class}}"
+        {{#has_pending}}data-awaiting-result{{/has_pending}}>
         <td class="cell c0 custom-row-collapse-icon {{^is_target_task}}collapsed{{/is_target_task}} cursor-pointer" {{{td_toggle_attr}}}>
             <i class="bi bi-chevron-down"></i>
             {{letter}}
@@ -91,17 +92,16 @@
                     {{/is_multi_statements}}
 
                     {{^is_multi_statements}}
-                        {{#statement_format_is_html}}
+                        {{#statement_viewer_url}}
+                            <a href="{{statement_viewer_url}}" target="_blank">{{#str}} open, mod_bacs {{/str}}</a>
+                            /
+                            <a href="{{statement_url}}" target="_blank">{{#str}} download, mod_bacs {{/str}}</a>
+                        {{/statement_viewer_url}}
+                        {{^statement_viewer_url}}
                             {{#statement_url}}
                                 <a href="{{statement_url}}" target="_blank">{{#str}} open, mod_bacs {{/str}}</a>
                             {{/statement_url}}
-                        {{/statement_format_is_html}}
-                        
-                        {{^statement_format_is_html}}
-                            <a href="http://docs.google.com/viewer?url={{statement_url}}" target="_blank">{{#str}} open, mod_bacs {{/str}}</a> 
-                            / 
-                            <a href="{{statement_url}}" target="_blank">{{#str}} download, mod_bacs {{/str}}</a>
-                        {{/statement_format_is_html}}
+                        {{/statement_viewer_url}}
                     {{/is_multi_statements}}
                     
                 {{/user_capability_readtasks}}
@@ -123,6 +123,9 @@
         {{/show_points}}
 
         <td class="cell cell-status cursor-pointer" {{{td_toggle_attr}}}>
+            {{#pending_submits}}
+                <span hidden data-bacs-pending-submit-id="{{submit_id}}" data-judge-attempt="{{judge_attempt}}"></span>
+            {{/pending_submits}}
             {{#best_submit_id}}
                 <a id="task_status_link_{{task_id}}" href="results_for_submit.php?id={{coursemodule_id}}&submit_id={{best_submit_id}}" target="_blank" onclick="event.stopPropagation();" class="bacs-status-link">
                     <span id="task_status_{{task_id}}">{{current_status}}</span>
@@ -177,6 +180,7 @@
                         <input type="hidden" name="section" value="optionalsubsystems">
                         <input type="hidden" name="id" value="{{coursemodule_id}}">
                         <input type="hidden" name="task_id" value="{{task_id}}">
+                        <input type="hidden" name="submit_group" value="{{group_id}}">
                         <input type="hidden" name="key" value="{{submit_key}}">
                         <input type="hidden" name="return" value="">
                         <div class="hide">
@@ -267,6 +271,7 @@
 
 <script>
     window.bacsWsAvailable = false;
+    const taskStatusRequests = new WeakMap();
 
     async function sendSolutionInBg(formElement, taskId, taskOrder) {
         const btnSend = document.getElementById('sendbutton' + taskOrder);
@@ -292,6 +297,11 @@
                 if (successMsg) successMsg.classList.remove('d-none'); 
                 
                 const taskRow = document.getElementById('task_row_' + taskId);
+                if (taskRow) {
+                    taskStatusRequests.delete(taskRow);
+                    taskRow.setAttribute('data-awaiting-result', '');
+                }
+                formElement.dataset.pendingSubmitId = data.submit_id;
                 const isAlreadyAccepted = taskRow && taskRow.classList.contains('verdict-accepted');
                 
                 if (!isAlreadyAccepted) {
@@ -315,17 +325,11 @@
                 }
 
                 btnLock.classList.add('d-none');
-                btnSend.classList.remove('d-none', 'btn-success');
-                btnSend.classList.add('btn-secondary');
-                btnSend.disabled = true;
-                btnSend.innerHTML = '<i class="bi bi-check-lg"></i>';
+                btnSend.classList.remove('d-none');
+                updateSubmitButton(formElement);
 
-                if (window.bacsSocket && window.bacsWsAvailable) {
-                    window.bacsSocket.emit('watch_submits', [data.submit_id]);
-                } else {
-                    if (successMsg) {
-                        successMsg.innerHTML = '{{#str}} solutionsentwait, mod_bacs {{/str}} <br><small><b>{{#str}} ws_offline_fallback, mod_bacs {{/str}}</b></small>';
-                    }
+                if (window.bacsWatchSubmission) {
+                    window.bacsWatchSubmission(data.submit_id, 1);
                 }
                 return;
             } else {
@@ -341,116 +345,102 @@
     }
 </script>
 
-{{#ws_url}}
 <script>
-    function handleWsFallback() {
-        window.bacsWsAvailable = false;
-        const infoEl = document.getElementById('ws-fallback-info');
-        if (infoEl) infoEl.classList.remove('d-none');
+    function renderTaskStatus(row, status) {
+        const taskId = row.dataset.taskId;
+        const becameAccepted = status.tr_color_class === 'verdict-accepted' &&
+            !row.classList.contains('verdict-accepted');
+        row.classList.remove('verdict-none', 'verdict-accepted', 'verdict-failed');
+        row.classList.add(status.tr_color_class);
+        document.getElementById('task_status_' + taskId).textContent = status.current_status;
+
+        const statusLink = document.getElementById('task_status_link_' + taskId);
+        if (status.best_submit_id) {
+            statusLink.href = 'results_for_submit.php?id={{coursemodule_id}}&submit_id=' + status.best_submit_id;
+        } else {
+            statusLink.removeAttribute('href');
+        }
+        statusLink.classList.toggle('disabled-link', !status.best_submit_id);
+        const icon = document.getElementById('task_status_icon_' + taskId);
+        if (icon) icon.classList.toggle('d-none', !status.best_submit_id);
+
+        const pointsEl = document.getElementById('task_points_' + taskId);
+        if (pointsEl) pointsEl.textContent = status.points;
+
+        for (const submit of status.pending_submits) {
+            window.bacsWatchSubmission(submit.submit_id, submit.judge_attempt, false);
+        }
+        row.toggleAttribute('data-awaiting-result', status.pending_submits.length > 0);
+        const form = document.getElementById('form_' + taskId);
+        if (form?.dataset.pendingSubmitId &&
+                !status.pending_submits.some(submit => submit.submit_id === Number(form.dataset.pendingSubmitId))) {
+            delete form.dataset.pendingSubmitId;
+            document.getElementById('success_msg_task_' + taskId)?.classList.add('d-none');
+        }
+        if (becameAccepted) {
+            const toggleCell = row.querySelector('.custom-row-collapse-icon');
+            if (toggleCell && !toggleCell.classList.contains('collapsed')) toggleCell.click();
+        }
     }
 
-    document.addEventListener("DOMContentLoaded", function() {
-        setTimeout(function() {
-            function setupSocket(ioFunc) {
-                window.bacsSocket = ioFunc('{{ws_url}}', {
-                    auth: { token: '{{ws_jwt}}' },
-                    reconnectionAttempts: 2,
-                    timeout: 5000
-                });
+    async function refreshTaskStatuses(taskId, retry = true) {
+        const rows = taskId ? [document.getElementById('task_row_' + taskId)] :
+            Array.from(document.querySelectorAll('tr[data-task-id]'));
+        const request = {};
+        for (const row of rows) taskStatusRequests.set(row, request);
 
-                window.bacsSocket.on('connect', () => {
-                    window.bacsWsAvailable = true;
-                    const infoEl = document.getElementById('ws-fallback-info');
-                    if (infoEl) infoEl.classList.add('d-none');
-                });
+        try {
+            const url = new URL('tasks.php', window.location.href);
+            url.searchParams.set('id', '{{coursemodule_id}}');
+            url.searchParams.set('status_group', '{{group_id}}');
+            if (taskId) url.searchParams.set('task_status', taskId);
+            else url.searchParams.set('task_status_all', '1');
 
-                window.bacsSocket.on('connect_error', () => handleWsFallback());
-                window.bacsSocket.on('disconnect', () => handleWsFallback());
-                
-                window.bacsSocket.on('submit_update', (data) => {
-                    const row = document.getElementById('task_row_' + data.task_id);
-                    if (row) {
-                        const successMsg = document.getElementById('success_msg_task_' + data.task_id);
-                        if (successMsg) successMsg.classList.add('d-none');
-
-                        const isCurrentlyAccepted = row.classList.contains('verdict-accepted');
-                        const isIncomingAccepted = data.verdict_css_class === 'verdict-accepted';
-
-                        if (!isCurrentlyAccepted || isIncomingAccepted) {
-                            row.classList.remove('verdict-none', 'verdict-accepted', 'verdict-failed');
-                            if (data.verdict_css_class) row.classList.add(data.verdict_css_class);
-                            
-                            const statusEl = document.getElementById('task_status_' + data.task_id);
-                            if (statusEl) statusEl.innerHTML = data.verdict_formatted;
-
-                            const statusLink = document.getElementById('task_status_link_' + data.task_id);
-                            if (statusLink) {
-                                statusLink.href = 'results_for_submit.php?id={{coursemodule_id}}&submit_id=' + data.submit_id;
-                                statusLink.classList.remove('disabled-link');
-                                
-                                const icon = document.getElementById('task_status_icon_' + data.task_id);
-                                if (icon) icon.classList.remove('d-none');
-                            }
-                        }
-                        
-                        const pointsEl = document.getElementById('task_points_' + data.task_id);
-                        if (pointsEl) {
-                            const currentPoints = parseInt(pointsEl.innerHTML) || 0;
-                            const newPoints = parseInt(data.points) || 0;
-                            pointsEl.innerHTML = Math.max(currentPoints, newPoints);
-                        }
-
-                        if (data.verdict_css_class !== 'verdict-none') {
-                            const form = document.getElementById('form_' + data.task_id);
-                            if (form) {
-                                const btnSend = form.querySelector('button[type="submit"]');
-                                const btnLock = form.querySelector('button[id^="sendbuttonlocked"]');
-                                if (btnSend) {
-                                    btnSend.classList.remove('d-none', 'btn-secondary');
-                                    btnSend.classList.add('btn-success');
-                                    btnSend.innerHTML = '{{#str}}send, mod_bacs{{/str}}';
-                                    updateSubmitButton(form);
-                                }
-                                if (btnLock) btnLock.classList.add('d-none');
-                            }
-
-                            if (data.verdict_css_class === 'verdict-accepted') {
-                                const toggleCell = row.querySelector('.custom-row-collapse-icon');
-                                if (toggleCell && !toggleCell.classList.contains('collapsed')) {
-                                    toggleCell.click(); 
-                                }
-                            }
-                        }
-                    }
-                });
+            const data = await window.bacsReadUpdate(url, response => response.json());
+            const statuses = taskId ? {[taskId]: data} : data;
+            for (const row of rows) {
+                if (taskStatusRequests.get(row) === request && statuses[row.dataset.taskId]) {
+                    renderTaskStatus(row, statuses[row.dataset.taskId]);
+                }
             }
-
-            if (typeof require !== 'undefined') {
-                require(['{{ws_url}}/socket.io/socket.io.js'], function(ioModule) {
-                    if (typeof ioModule !== 'undefined') {
-                        setupSocket(ioModule);
-                    } else if (typeof io !== 'undefined') {
-                        setupSocket(io);
-                    } else {
-                        handleWsFallback();
-                    }
-                }, function(err) {
-                    handleWsFallback();
-                });
+        } catch (error) {
+            if (!rows.some(row => taskStatusRequests.get(row) === request)) return;
+            if (retry) {
+                setTimeout(() => {
+                    if (rows.some(row => taskStatusRequests.get(row) === request)) refreshTaskStatuses(taskId, false);
+                }, 1000);
             } else {
-                const wsScript = document.createElement('script');
-                wsScript.src = '{{ws_url}}/socket.io/socket.io.js';
-                wsScript.onload = function() {
-                    if (typeof io !== 'undefined') setupSocket(io);
-                    else handleWsFallback();
-                };
-                wsScript.onerror = handleWsFallback;
-                document.head.appendChild(wsScript);
+                document.getElementById('ws-fallback-info').classList.remove('d-none');
             }
-        }, 200);
+        }
+    }
+
+    {{#ws_url}}
+    setInterval(() => {
+        if (!document.hidden && !window.bacsWsAvailable && document.querySelector('tr[data-awaiting-result]')) {
+            refreshTaskStatuses();
+        }
+    }, 30000);
+    {{/ws_url}}
+    document.addEventListener('bacs:connection-change', function(event) {
+        window.bacsWsAvailable = event.detail;
+        document.getElementById('ws-fallback-info').classList.toggle('d-none', event.detail);
+        if (event.detail) refreshTaskStatuses();
+    });
+
+    document.addEventListener('bacs:submit-update', function(event) {
+        const data = event.detail;
+        if (data.contest_id !== Number('{{contest_id}}') || !document.getElementById('task_row_' + data.task_id)) return;
+
+        const form = document.getElementById('form_' + data.task_id);
+        if (form && Number(form.dataset.pendingSubmitId) === data.submit_id) {
+            delete form.dataset.pendingSubmitId;
+            document.getElementById('success_msg_task_' + data.task_id)?.classList.add('d-none');
+        }
+        refreshTaskStatuses(data.task_id);
     });
 </script>
-{{/ws_url}}
+{{> mod_bacs/partials/submit_updates}}
 
 <script>
 document.addEventListener("DOMContentLoaded", function() {

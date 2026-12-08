@@ -1,0 +1,140 @@
+{{#ws_url}}
+<div id="bacs-submit-updates" hidden data-url="{{ws_url}}" data-token="{{ws_jwt}}"
+    data-cmid="{{coursemodule_id}}" data-sesskey="{{ws_sesskey}}"></div>
+<script>
+    (function() {
+        const config = document.getElementById('bacs-submit-updates');
+        const pending = new Map();
+        const delivered = new Map();
+        const batchSize = 100;
+        const retryDelay = 10000;
+        let batchStart = 0;
+        let initialToken = config.dataset.token;
+        let socket;
+        let reconnectTimer;
+
+        window.bacsReadUpdate = async function(url, read, options = {}) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 8000);
+            try {
+                const response = await fetch(url, {...options, cache: 'no-store', signal: controller.signal});
+                if (!response.ok) throw new Error('BACS update request failed');
+                return await read(response);
+            } finally {
+                clearTimeout(timer);
+            }
+        };
+
+        function subscribe(advance = false) {
+            if (!socket?.connected) return;
+            if (advance) batchStart += batchSize;
+            if (batchStart >= pending.size) batchStart = 0;
+            const batch = Array.from(pending.values()).slice(batchStart, batchStart + batchSize);
+            socket.emit('watch_submits', batch, true);
+        }
+
+        async function authenticate(callback) {
+            if (initialToken) {
+                const token = initialToken;
+                initialToken = null;
+                callback({token});
+                return;
+            }
+
+            try {
+                const data = await window.bacsReadUpdate('ajax_ws_token.php', response => response.json(), {
+                    method: 'POST',
+                    body: new URLSearchParams({id: config.dataset.cmid, sesskey: config.dataset.sesskey}),
+                });
+                callback({token: data.token});
+            } catch (error) {
+                callback({});
+            }
+        }
+
+        function watch(submitId, judgeAttempt, replay = true) {
+            const id = Number(submitId);
+            const attempt = Number(judgeAttempt);
+            const last = delivered.get(id);
+            if (last && attempt <= last.judge_attempt) {
+                if (replay) document.dispatchEvent(new CustomEvent('bacs:submit-update', {detail: last}));
+                return;
+            }
+            if (attempt <= (pending.get(id)?.judge_attempt || 0)) return;
+            pending.set(id, {submit_id: id, judge_attempt: attempt});
+            subscribe();
+        }
+
+        window.bacsWatchSubmission = watch;
+        document.querySelectorAll('[data-bacs-pending-submit-id]').forEach(row => {
+            watch(row.dataset.bacsPendingSubmitId, row.dataset.judgeAttempt);
+        });
+
+        function connectionChanged(online) {
+            document.dispatchEvent(new CustomEvent('bacs:connection-change', {detail: online}));
+        }
+
+        function setupSocket(io) {
+            socket = io(config.dataset.url, {auth: authenticate, timeout: 5000});
+            socket.on('connect', function() {
+                clearTimeout(reconnectTimer);
+                batchStart = 0;
+                connectionChanged(true);
+                subscribe();
+            });
+            socket.on('disconnect', () => connectionChanged(false));
+            socket.on('connect_error', function() {
+                connectionChanged(false);
+                if (!socket.active) {
+                    clearTimeout(reconnectTimer);
+                    reconnectTimer = setTimeout(() => socket.connect(), retryDelay);
+                }
+            });
+            socket.on('submit_update', receiveUpdate);
+        }
+
+        function receiveUpdate(update) {
+            const expected = pending.get(update.submit_id);
+            if (update.judge_attempt < (expected?.judge_attempt ?? 1) ||
+                update.judge_attempt <= (delivered.get(update.submit_id)?.judge_attempt || 0)) return;
+            delivered.set(update.submit_id, update);
+            const wasPending = pending.delete(update.submit_id);
+            document.dispatchEvent(new CustomEvent('bacs:submit-update', {detail: update}));
+            if (wasPending) subscribe();
+        }
+        window.bacsReceiveSubmitUpdate = receiveUpdate;
+
+        const clientUrl = config.dataset.url.replace(/\/+$/, '') + '/socket.io/socket.io.js';
+        function loadClient(attempt = 0) {
+            const url = new URL(clientUrl, window.location.href);
+            if (attempt) url.searchParams.set('bacs_retry', attempt);
+
+            function retry() {
+                connectionChanged(false);
+                setTimeout(() => loadClient(attempt + 1), retryDelay);
+            }
+
+            if (typeof require === 'function') {
+                require([url.href], function(io) {
+                    if (typeof (io || window.io) === 'function') setupSocket(io || window.io);
+                    else retry();
+                }, retry);
+            } else {
+                const script = document.createElement('script');
+                script.src = url.href;
+                script.onload = () => window.io ? setupSocket(window.io) : retry();
+                script.onerror = function() {
+                    script.remove();
+                    retry();
+                };
+                document.head.appendChild(script);
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', () => loadClient());
+        setInterval(() => {
+            if (pending.size > batchSize) subscribe(true);
+        }, retryDelay);
+    })();
+</script>
+{{/ws_url}}

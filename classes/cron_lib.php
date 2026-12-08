@@ -105,11 +105,12 @@ class cron_lib
      * Send some bunch of pending submits to Sybon
      *
      * @param array $changedcontests
+     * @param array $finished IDs of submissions that reached a final verdict
      *
      * @throws exception
      * @throws dml_exception
      */
-    public static function cron_sendsubmits(&$changedcontests): void
+    public static function cron_sendsubmits(&$changedcontests, &$finished = []): void
     {
         global $DB;
 
@@ -132,6 +133,8 @@ class cron_lib
         $matchedsubmits = [];
 
         foreach ($submitsforsending as $submit) {
+            self::mark_to_rebuild_standings($submit->contest_id, $submit->group_id, $changedcontests);
+
             if (bacs_is_empty_source($submit->source)) {
                 $DB->update_record('bacs_submits', (object) [
                     'id' => $submit->id,
@@ -139,7 +142,7 @@ class cron_lib
                     'points' => 0,
                     'info' => get_string('emptysource', 'mod_bacs'),
                 ]);
-                self::mark_to_rebuild_standings($submit->contest_id, $submit->group_id, $changedcontests);
+                $finished[] = $submit->id;
                 continue;
             }
 
@@ -149,6 +152,7 @@ class cron_lib
                 // Invalidate submit.
                 $submit->result_id = VERDICT_SERVER_ERROR;
                 $DB->update_record('bacs_submits', $submit);
+                $finished[] = $submit->id;
                 continue;
             }
 
@@ -157,11 +161,9 @@ class cron_lib
                 // Invalidate submit.
                 $submit->result_id = VERDICT_SERVER_ERROR;
                 $DB->update_record('bacs_submits', $submit);
+                $finished[] = $submit->id;
                 continue;
             }
-
-            // Mark changes.
-            self::mark_to_rebuild_standings($submit->contest_id, $submit->group_id, $changedcontests);
 
             // Prepare Sybon submit.
             $sybonsubmit = (object) [
@@ -208,13 +210,14 @@ class cron_lib
      *
      * @param array $changedcontests
      * @param array $submits
+     * @param array $finished IDs of submissions that reached a final verdict
      *
      * @throws exception
      * @throws coding_exception
      * @throws dml_exception
      * @throws dml_transaction_exception
      */
-    public static function cron_getresults_for_submits(&$changedcontests, &$submits): void
+    public static function cron_getresults_for_submits(&$changedcontests, &$submits, &$finished = []): void
     {
         $sybonapikey = get_config('mod_bacs', 'sybonapikey');
         $sybonclient = new sybon_client($sybonapikey);
@@ -227,13 +230,6 @@ class cron_lib
 
             $syncids[] = $syncid;
             $syncidtosubmitid[$syncid] = $runningsubmit->id;
-
-            // Mark changes.
-            self::mark_to_rebuild_standings(
-                $runningsubmit->contest_id,
-                $runningsubmit->group_id,
-                $changedcontests
-            );
         }
 
         $checkingresults = $sybonclient->get_submits_results($syncids);
@@ -245,11 +241,16 @@ class cron_lib
                 continue;
             }
 
-            $syncid = $checkingresult->id;
-            $submitid = $syncidtosubmitid[$syncid];
+            $syncid = $checkingresult->id ?? 0;
+            $submitid = $syncidtosubmitid[$syncid] ?? null;
+            if ($submitid === null || !isset($submits[$submitid])) {
+                continue;
+            }
 
             $buildstatus = $checkingresult->buildResult->status ?? null;
             if ($buildstatus === null) {
+                // Sybon can return the submission before a build status is available.
+                unset($submits[$submitid]);
                 continue;
             }
 
@@ -346,28 +347,9 @@ class cron_lib
 
             $transaction->allow_commit();
 
-            // --- FOR WEBSOCKETS ---
-            $runningsubmit_user_id = 0;
-            foreach ($submits as $s) {
-                if ($s->id == $submitid) {
-                    $runningsubmit_user_id = $s->user_id;
-                    break;
-                }
-            }
-
-            if ($runningsubmit_user_id) {
-                $ws_data = [
-                    'submit_id' => $submitid,
-                    'result_id' => $submit->result_id,
-                    'points' => $submit->points,
-                    'verdict_css_class' => bacs_verdict_to_css_class($submit->result_id),
-                    'verdict_formatted' => format_verdict($submit->result_id),
-                    'time_formatted' => format_time_consumed($maxtimeused),
-                    'memory_formatted' => format_memory_consumed($maxmemoryused),
-                ];
-                bacs_notify_ws_broker($runningsubmit_user_id, $ws_data);
-            }
-
+            $saved = $submits[$submitid];
+            self::mark_to_rebuild_standings($saved->contest_id, $saved->group_id, $changedcontests);
+            $finished[] = $submitid;
             unset($submits[$submitid]);
         }
 
@@ -380,44 +362,50 @@ class cron_lib
      * Fetch results of some bunch of submits from Sybon
      *
      * @param array $changedcontests
+     * @param array $finished IDs of submissions that reached a final verdict
      *
      * @throws dml_exception
      * @throws coding_exception
      */
-    public static function cron_getresults(&$changedcontests): void
+    public static function cron_getresults(&$changedcontests, &$finished = []): void
     {
         global $DB;
 
         $maximumrecordsforsinglerequest = 50;
+        $cursor = (int)get_config('mod_bacs', 'result_poll_cursor');
+        $condition = 'result_id = :verdict_running AND sync_submit_id > 0';
+        $params = ['verdict_running' => VERDICT_RUNNING, 'cursor' => $cursor];
 
-        $runningsubmits = $DB->get_records_select(
-            'bacs_submits',
-            // Sync_submit_id > 0 also means it is not NULL.
-            "result_id = :verdict_running AND sync_submit_id > 0",
-            ['verdict_running' => VERDICT_RUNNING],
-            'submit_time ASC',
-            '*',
-            0,
-            $maximumrecordsforsinglerequest
-        );
+        $runningsubmits = $DB->get_records_select('bacs_submits', "$condition AND id > :cursor",
+            $params, 'id ASC', '*', 0, $maximumrecordsforsinglerequest);
+        $remaining = $maximumrecordsforsinglerequest - count($runningsubmits);
+        if ($cursor > 0 && $remaining > 0) {
+            $runningsubmits += $DB->get_records_select('bacs_submits', "$condition AND id <= :cursor",
+                $params, 'id ASC', '*', 0, $remaining);
+        }
 
-        if (count($runningsubmits) == 0) {
+        if (!$runningsubmits) {
             return;
         }
 
+        // Advance the cursor even when this batch still has intermediate results.
+        set_config('result_poll_cursor', end($runningsubmits)->id, 'mod_bacs');
+
         // Try to process all selected submits.
         try {
-            self::cron_getresults_for_submits($changedcontests, $runningsubmits);
+            self::cron_getresults_for_submits($changedcontests, $runningsubmits, $finished);
         } catch (Exception $e) {
             // Failed to process some of selected submits, processing them one by one.
             foreach ($runningsubmits as $submitid => $runningsubmit) {
                 try {
                     $unprocessedrunningsubmit = [$submitid => $runningsubmit];
-                    self::cron_getresults_for_submits($changedcontests, $unprocessedrunningsubmit);
+                    self::cron_getresults_for_submits($changedcontests, $unprocessedrunningsubmit, $finished);
                 } catch (Exception $e) {
                     // Failed to process single submit so it's invalidated.
                     $runningsubmit->result_id = VERDICT_SERVER_ERROR;
                     $DB->update_record('bacs_submits', $runningsubmit);
+                    self::mark_to_rebuild_standings($runningsubmit->contest_id, $runningsubmit->group_id, $changedcontests);
+                    $finished[] = $submitid;
                 }
             }
         }
@@ -433,30 +421,57 @@ class cron_lib
      */
     public static function cron_send($verbose): void
     {
+        $lock = bacs_lock_submit_queue();
+        if (!$lock) {
+            return;
+        }
+
+        $finished = [];
+        try {
+            self::process_submit_queue($verbose, $finished);
+        } finally {
+            try {
+                $updates = bacs_get_finished_submit_updates($finished);
+            } finally {
+                $lock->release();
+            }
+            bacs_notify_ws_broker($updates);
+        }
+    }
+
+    /**
+     * Processes the queue while the caller owns the queue lock.
+     *
+     * @param bool $verbose
+     * @param array $finished IDs of submissions that reached a final verdict
+     */
+    private static function process_submit_queue($verbose, &$finished): void
+    {
         $changedcontests = [];
 
-        if ($verbose) {
-            print "<p><b>cron_getresults...</b></p>";
-        }
-        self::cron_getresults($changedcontests);
-
-        if ($verbose) {
-            print "<p><b>cron_sendsubmits...</b></p>";
-        }
-        self::cron_sendsubmits($changedcontests);
-
-        foreach ($changedcontests as $bacsid => $groupidsset) {
+        try {
             if ($verbose) {
-                print "<p><b>rebuilding contest $bacsid...</b></p>";
+                print "<p><b>cron_getresults...</b></p>";
             }
+            self::cron_getresults($changedcontests, $finished);
 
-            bacs_rebuild_common_standings($bacsid);
-
-            foreach ($groupidsset as $groupid => $v) {
+            if ($verbose) {
+                print "<p><b>cron_sendsubmits...</b></p>";
+            }
+            self::cron_sendsubmits($changedcontests, $finished);
+        } finally {
+            foreach ($changedcontests as $bacsid => $groupidsset) {
                 if ($verbose) {
-                    print "<p>rebuilding group $groupid for contest $bacsid...</p>";
+                    print "<p><b>rebuilding contest $bacsid...</b></p>";
                 }
-                bacs_rebuild_standings_for_group($bacsid, $groupid);
+                bacs_rebuild_common_standings($bacsid);
+
+                foreach ($groupidsset as $groupid => $v) {
+                    if ($verbose) {
+                        print "<p>rebuilding group $groupid for contest $bacsid...</p>";
+                    }
+                    bacs_rebuild_standings_for_group($bacsid, $groupid);
+                }
             }
         }
     }

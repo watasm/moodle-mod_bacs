@@ -1099,29 +1099,110 @@ function bacs_generate_jwt($payload, $secret) {
 }
 
 /**
- * Sends submission notification to the WebSocket broker.
+ * Connection settings for the current user's submission updates.
  *
- * @param int $userid ID of the user who submitted
- * @param array $submitdata Data related to the submission
- * @return void
+ * @return array
  */
-function bacs_notify_ws_broker($userid, $submitdata) {
-    $url = get_config('mod_bacs', 'ws_internal_url');
-    $secret = bacs_get_ws_secret();
-    if (empty($url) || empty($secret)) return;
+function bacs_submit_ws_config(): array {
+    global $USER;
 
-    $payload =[
-        'user_id' => $userid,
-        'data' => $submitdata
+    $url = get_config('mod_bacs', 'ws_url');
+    if (!$url) {
+        return [];
+    }
+
+    return [
+        'ws_url' => $url,
+        'ws_jwt' => bacs_generate_jwt(['user_id' => $USER->id, 'exp' => time() + 7200], bacs_get_ws_secret()),
+        'ws_sesskey' => sesskey(),
     ];
+}
+
+/**
+ * Locks the queue shared by the scheduled, ad hoc and manual judging entry points.
+ *
+ * @return \core\lock\lock|false
+ */
+function bacs_lock_submit_queue() {
+    $factory = \core\lock\lock_config::get_lock_factory('cron');
+    return $factory->get_lock('mod_bacs_sybon_submits_processing', 5);
+}
+
+/**
+ * Reads the current final results for the WebSocket broker.
+ *
+ * @param int[] $submitids Submission IDs
+ * @param array $scope Optional user, contest and group restrictions for browser requests
+ * @return array
+ */
+function bacs_get_finished_submit_updates(array $submitids, array $scope = []): array {
+    global $DB;
+
+    if (!$submitids) {
+        return [];
+    }
+
+    [$insql, $params] = $DB->get_in_or_equal($submitids, SQL_PARAMS_NAMED, 'submitid');
+    $params['pending'] = VERDICT_PENDING;
+    $params['running'] = VERDICT_RUNNING;
+    $conditions = ["id $insql", 'result_id NOT IN (:pending, :running)'];
+    foreach (['user_id', 'contest_id', 'group_id'] as $field) {
+        if (isset($scope[$field])) {
+            $conditions[] = "$field = :$field";
+            $params[$field] = $scope[$field];
+        }
+    }
+    $submits = $DB->get_records_select('bacs_submits', implode(' AND ', $conditions),
+        $params, '', 'id, user_id, contest_id, task_id, judge_attempt, result_id, test_num_failed, points,
+            max_time_used, max_memory_used');
+    $updates = [];
+    foreach ($submits as $submit) {
+        $verdict = format_verdict($submit->result_id);
+        if ($submit->result_id != VERDICT_ACCEPTED && $submit->test_num_failed !== null) {
+            $verdict .= ' - ' . ($submit->test_num_failed + 1);
+        }
+        $updates[] = [
+            'user_id' => (int)$submit->user_id,
+            'contest_id' => (int)$submit->contest_id,
+            'task_id' => (int)$submit->task_id,
+            'submit_id' => (int)$submit->id,
+            'judge_attempt' => (int)$submit->judge_attempt,
+            'result_id' => (int)$submit->result_id,
+            'points' => (int)$submit->points,
+            'verdict_css_class' => bacs_verdict_to_css_class($submit->result_id),
+            'verdict_formatted' => $verdict,
+            'time_formatted' => format_time_consumed($submit->max_time_used),
+            'memory_formatted' => format_memory_consumed($submit->max_memory_used),
+        ];
+    }
+    return $updates;
+}
+
+/**
+ * Notifies the broker of saved results in one request.
+ *
+ * @param array $updates Saved submission results
+ */
+function bacs_notify_ws_broker(array $updates): void {
+    $url = get_config('mod_bacs', 'ws_internal_url');
+    if (!$updates || !$url) {
+        return;
+    }
+    $secret = bacs_get_ws_secret();
 
     $ch = curl_init($url);
-    curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($payload));
-    curl_setopt($ch, CURLOPT_HTTPHEADER,['Content-Type: application/json', 'X-Auth-Secret: ' . $secret]);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 2); 
-    curl_exec($ch);
+    curl_setopt_array($ch, [
+        CURLOPT_POSTFIELDS => json_encode(['updated_submits' => $updates]),
+        CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Auth-Secret: ' . $secret],
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 2,
+    ]);
+    $response = curl_exec($ch);
+    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
+    if ($response === false || $status < 200 || $status >= 300) {
+        error_log("BACS: WebSocket notification failed (HTTP $status)");
+    }
 }
 
 /**
@@ -1132,6 +1213,55 @@ function bacs_notify_ws_broker($userid, $submitdata) {
  */
 function bacs_is_empty_source($source): bool {
     return $source === null || preg_match('/\A[\p{Z}\x09-\x0D\x{FEFF}]*\z/u', $source) === 1;
+}
+
+/**
+ * Returns the reason the current user cannot submit a solution for a task.
+ *
+ * @param \mod_bacs\contest $contest Current contest
+ * @param stdClass|null $task Contest task
+ * @return string|null Language string identifier, if submission is forbidden
+ */
+function bacs_submit_restriction($contest, $task): ?string {
+    global $USER;
+
+    if (!$task || $task->is_missing) {
+        return 'submitmessagetaskismissing';
+    }
+    if ($contest->groupmode == VISIBLEGROUPS && !$contest->usercapabilitiesbacs->accessallgroups &&
+            !groups_is_member($contest->currentgroupidbacs, $USER->id)) {
+        return 'changegrouptosubmit';
+    }
+    if (!$contest->upsolving && $contest->endtime <= time()) {
+        return 'upsolvingisdisabled';
+    }
+    if (!$contest->usercapabilitiesbacs->submit) {
+        return 'nopermissiontosubmit';
+    }
+    return null;
+}
+
+/**
+ * Saves a validated submission and schedules it for judging.
+ */
+function bacs_queue_submission(\mod_bacs\contest $contest, int $taskid, int $langid, string $source): int {
+    global $DB, $USER;
+
+    $submitid = $DB->insert_record('bacs_submits', (object)[
+        'user_id' => $USER->id,
+        'contest_id' => $contest->bacs->id,
+        'group_id' => $contest->currentgroupidbacs,
+        'task_id' => $taskid,
+        'lang_id' => $langid,
+        'source' => $source,
+        'result_id' => VERDICT_PENDING,
+        'submit_time' => time(),
+    ]);
+    \mod_bacs\task\sybon_submits_processing::schedule();
+    if ($contest->bacs->detect_incidents) {
+        bacs_mark_submit_for_incidents_recalc($submitid, $contest->bacs->id);
+    }
+    return $submitid;
 }
 
 /**

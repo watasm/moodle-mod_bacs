@@ -32,7 +32,7 @@ require_login();
 
 $contest = new contest();
 $contest->pageisallowedforisolatedparticipantbacs = true;
-$contest->initialize_page();
+$contest->initialize_page('', optional_param('submit_group', null, PARAM_INT));
 
 $contest->pageurlbacs = new moodle_url('/mod/bacs/submit.php', ['id' => $contest->coursemodule->id]);
 
@@ -46,13 +46,6 @@ $contest->register_query_param('task_id', 0, PARAM_INT);
 $contest->register_query_param('lang_id', 0, PARAM_INT);
 $contest->register_query_param('key', 0, PARAM_RAW);
 
-$taskfound = false;
-foreach ($contest->tasks as $task) {
-    if ($contest->queryparamsbacs->task_id == $task->task_id) {
-        $taskfound = true;
-    }
-}
-
 $now = time();
 $recenttime = $now - 5 * 60;
 $recentsubmits = $DB->count_records_select(
@@ -64,11 +57,8 @@ $recentsubmits = $DB->count_records_select(
 $showsubmitsspamwarning = ($recentsubmits > 40);
 $showsubmitsspampenalty = ($recentsubmits > 50);
 
-$cansubmit =
-    $taskfound &&
-    $contest->usercapabilitiesbacs->submit &&
-    ($contest->upsolving == 1 || $contest->endtime > $now) &&
-    !$showsubmitsspampenalty;
+$task = $contest->get_contest_task_by_task_id($contest->queryparamsbacs->task_id);
+$cansubmit = !bacs_submit_restriction($contest, $task) && !$showsubmitsspampenalty;
 
 $submitkey = md5($USER->email . $USER->sesskey . $contest->coursemodule->id . $contest->queryparamsbacs->task_id);
 
@@ -76,27 +66,7 @@ if ($cansubmit && $contest->queryparamsbacs->key == $submitkey) {
     $source = optional_param("source", null, PARAM_RAW);
 
     if (!bacs_is_empty_source($source)) {
-        $record = new stdClass();
-
-        $record->user_id = $USER->id;
-        $record->contest_id = $contest->bacs->id;
-        $record->group_id = $contest->currentgroupidbacs;
-        $record->task_id = $contest->queryparamsbacs->task_id;
-        $record->lang_id = $contest->queryparamsbacs->lang_id;
-        $record->source = $source;
-        $record->result_id = 1;
-        $record->submit_time = time();
-
-        $submitid = $DB->insert_record('bacs_submits', $record);
-
-        $task = new \mod_bacs\task\sybon_submits_processing();
-        $task->set_custom_data(['singleton' => 1]);
-        $task->set_next_run_time(time());
-        \core\task\manager::reschedule_or_queue_adhoc_task($task);
-
-        if ($contest->bacs->detect_incidents == 1) {
-            bacs_mark_submit_for_incidents_recalc($submitid);
-        }
+        bacs_queue_submission($contest, $contest->queryparamsbacs->task_id, $contest->queryparamsbacs->lang_id, $source);
 
         // ...redirect.
         print "Successful submit / Успешная отправка";

@@ -79,6 +79,11 @@ try {
         }
     }
 
+    $lock = bacs_lock_submit_queue();
+    if (!$lock) {
+        throw new Exception('BACS submission queue is busy. Try rejudging again shortly.');
+    }
+
     // ...rejudge.
     $transaction = $DB->start_delegated_transaction();
 
@@ -94,7 +99,7 @@ try {
         'bacs_submits',
         $conditions,
         '',
-        'id, result_id, sync_submit_id, source'
+        'id, result_id, sync_submit_id, source, judge_attempt'
     );
 
     $submitidstorejudge = [];
@@ -136,6 +141,7 @@ try {
         $updatesubmit = new stdClass();
         $updatesubmit->id = $submit->id;
         $updatesubmit->result_id = $updatedresultid;
+        $updatesubmit->judge_attempt = $submit->judge_attempt + 1;
         $updatesubmit->test_num_failed = null;
         $updatesubmit->points = null;
         $updatesubmit->max_time_used = null;
@@ -152,16 +158,27 @@ try {
     }
 
     $transaction->allow_commit();
+    \mod_bacs\task\sybon_submits_processing::kick_if_needed();
 
     bacs_rebuild_all_standings($contestid);
 
     // ...success.
     print "Success! <br>";
-} catch (Exception $e) {
+} catch (\Throwable $e) {
+    if (isset($transaction) && !$transaction->is_disposed()) {
+        try {
+            $transaction->rollback($e);
+        } catch (\Throwable $rolledback) {
+            $e = $rolledback;
+        }
+    }
     debugging($e->getMessage());
 } finally {
     if (isset($submits)) {
         $submits->close();
+    }
+    if (!empty($lock)) {
+        $lock->release();
     }
 }
 
