@@ -6,10 +6,17 @@
             aceeditsessions[task_idx] = ace.edit("editor" + task_idx);
             aceeditsessions[task_idx].setTheme("ace/theme/" + document.getElementById("ace_theme_selector").value);
             aceeditsessions[task_idx].session.setMode("ace/mode/c_cpp");
-            aceeditsessions[task_idx].session.on("change", function(delta) {
-                document.getElementById("codesender" + task_idx).value = aceeditsessions[task_idx].getValue();
+            const sourceField = document.getElementById("codesender" + task_idx);
+            aceeditsessions[task_idx].session.on("change", function() {
+                sourceField.value = aceeditsessions[task_idx].getValue();
+                updateSubmitButton(sourceField.form);
             });
         }
+    }
+
+    function updateSubmitButton(form) {
+        const button = form.querySelector('button[type="submit"]');
+        button.disabled = !form.elements.source.value.trim() || button.matches('.d-none, .btn-secondary');
     }
 </script>
 
@@ -224,7 +231,7 @@
                                         {{#str}}sendinginprogress, mod_bacs{{/str}}
                                     </button>
 
-                                    <button id="sendbutton{{task_order}}" type="submit" class="btn btn-success">
+                                    <button id="sendbutton{{task_order}}" type="submit" class="btn btn-success" disabled>
                                         {{#str}}send, mod_bacs{{/str}}
                                     </button>
                                 </div>
@@ -263,10 +270,15 @@
 
     async function sendSolutionInBg(formElement, taskId, taskOrder) {
         const btnSend = document.getElementById('sendbutton' + taskOrder);
+        if (btnSend.disabled || !formElement.elements.source.value.trim()) {
+            return;
+        }
+
         const btnLock = document.getElementById('sendbuttonlocked' + taskOrder);
         const successMsg = document.getElementById('success_msg_task_' + taskId);
         
         btnSend.classList.add('d-none');
+        updateSubmitButton(formElement);
         btnLock.classList.remove('d-none');
         if (successMsg) successMsg.classList.add('d-none');
 
@@ -325,6 +337,7 @@
 
         btnSend.classList.remove('d-none');
         btnLock.classList.add('d-none');
+        updateSubmitButton(formElement);
     }
 </script>
 
@@ -393,10 +406,10 @@
                                 const btnSend = form.querySelector('button[type="submit"]');
                                 const btnLock = form.querySelector('button[id^="sendbuttonlocked"]');
                                 if (btnSend) {
-                                    btnSend.disabled = false;
                                     btnSend.classList.remove('d-none', 'btn-secondary');
                                     btnSend.classList.add('btn-success');
                                     btnSend.innerHTML = '{{#str}}send, mod_bacs{{/str}}';
+                                    updateSubmitButton(form);
                                 }
                                 if (btnLock) btnLock.classList.add('d-none');
                             }

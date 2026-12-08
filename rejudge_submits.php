@@ -90,17 +90,22 @@ try {
         $conditions['id'] = $submitid;
     }
 
-    $submits = $DB->get_records(
+    $submits = $DB->get_recordset(
         'bacs_submits',
         $conditions,
         '',
-        'id, result_id, sync_submit_id'
+        'id, result_id, sync_submit_id, source'
     );
 
     $submitidstorejudge = [];
 
     foreach ($submits as $submit) {
         print "Submit $submit->id: ";
+
+        if (bacs_is_empty_source($submit->source)) {
+            print s(get_string('emptysource', 'mod_bacs')) . "<br>";
+            continue;
+        }
 
         if ($submit->result_id == VERDICT_PENDING || $submit->result_id == VERDICT_RUNNING) {
             print "is not checked yet...<br>";
@@ -154,6 +159,10 @@ try {
     print "Success! <br>";
 } catch (Exception $e) {
     debugging($e->getMessage());
+} finally {
+    if (isset($submits)) {
+        $submits->close();
+    }
 }
 
 echo $OUTPUT->footer();

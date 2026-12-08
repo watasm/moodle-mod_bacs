@@ -11,7 +11,7 @@ $cmid = required_param('id', PARAM_INT);
 $task_id = required_param('task_id', PARAM_INT);
 $lang_id = required_param('lang_id', PARAM_INT);
 $key = required_param('key', PARAM_ALPHANUM); 
-$source = required_param('source', PARAM_RAW);
+$source = optional_param('source', null, PARAM_RAW);
 
 global $USER, $DB;
 
@@ -19,6 +19,10 @@ $submitkey = bacs_generate_submit_key($cmid, $task_id);
 
 if (!hash_equals($submitkey, $key)) {
     die(json_encode(['status' => 'error', 'msg' => 'Security key mismatch']));
+}
+
+if (bacs_is_empty_source($source)) {
+    die(json_encode(['status' => 'error', 'msg' => get_string('emptysource', 'mod_bacs')]));
 }
 
 try {

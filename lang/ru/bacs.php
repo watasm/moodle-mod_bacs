@@ -221,6 +221,7 @@ $string['privacy:metadata:sybon_checking_service:task_id'] = 'ID задачи';
 $string['privacy:metadata:sybon_checking_service:timestamp'] = 'Время, когда посылка была передана на проверку';
 $string['prog_lang'] = 'Язык программирования';
 $string['programcode'] = 'Код программы';
+$string['emptysource'] = 'Исходный код решения пуст.';
 $string['rawcontesttaskids'] = 'Закодированная строка ID задач';
 $string['rawcontesttasktestpoints'] = 'Закодированная строка баллов за тесты';
 $string['recalcpoints'] = 'Пересчитать баллы';

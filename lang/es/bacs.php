@@ -221,6 +221,7 @@ $string['privacy:metadata:sybon_checking_service:task_id'] = 'ID de la tarea';
 $string['privacy:metadata:sybon_checking_service:timestamp'] = 'Hora en que se pasó el envío a juicio';
 $string['prog_lang'] = 'Lenguaje de programación';
 $string['programcode'] = 'Código del programa';
+$string['emptysource'] = 'El código fuente de la solución está vacío.';
 $string['rawcontesttaskids'] = 'Cadena de ID de tareas del concurso codificada en bruto';
 $string['rawcontesttasktestpoints'] = 'Cadena de puntos de prueba de tareas del concurso codificada en bruto';
 $string['recalcpoints'] = 'Recalcular puntos';

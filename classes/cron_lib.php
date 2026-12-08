@@ -132,6 +132,17 @@ class cron_lib
         $matchedsubmits = [];
 
         foreach ($submitsforsending as $submit) {
+            if (bacs_is_empty_source($submit->source)) {
+                $DB->update_record('bacs_submits', (object) [
+                    'id' => $submit->id,
+                    'result_id' => VERDICT_REJECTED,
+                    'points' => 0,
+                    'info' => get_string('emptysource', 'mod_bacs'),
+                ]);
+                self::mark_to_rebuild_standings($submit->contest_id, $submit->group_id, $changedcontests);
+                continue;
+            }
+
             // Make safety checks and ignore inconsistent records.
             if (!$DB->record_exists('bacs_langs', ['lang_id' => $submit->lang_id])) {
                 trigger_error("Submit language not found, submit_id=$submit->id lang_id=$submit->lang_id", E_USER_WARNING);

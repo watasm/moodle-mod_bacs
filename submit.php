@@ -75,7 +75,7 @@ $submitkey = md5($USER->email . $USER->sesskey . $contest->coursemodule->id . $c
 if ($cansubmit && $contest->queryparamsbacs->key == $submitkey) {
     $source = optional_param("source", null, PARAM_RAW);
 
-    if (isset($source) && ($source != "")) {
+    if (!bacs_is_empty_source($source)) {
         $record = new stdClass();
 
         $record->user_id = $USER->id;
@@ -102,7 +102,7 @@ if ($cansubmit && $contest->queryparamsbacs->key == $submitkey) {
         print "Successful submit / Успешная отправка";
         bacs_redirect_via_js("results.php?id=" . $contest->coursemodule->id);
     } else {
-        print "No submit / Нет посылки";
+        print get_string('emptysource', 'mod_bacs');
         bacs_redirect_via_js("tasks.php?id=" . $contest->coursemodule->id);
     }
 } else {

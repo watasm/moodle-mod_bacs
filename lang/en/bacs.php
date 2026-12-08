@@ -221,6 +221,7 @@ $string['privacy:metadata:sybon_checking_service:task_id'] = 'Task ID';
 $string['privacy:metadata:sybon_checking_service:timestamp'] = 'Time when submit was passed to judgement';
 $string['prog_lang'] = 'Programming language';
 $string['programcode'] = 'Program code';
+$string['emptysource'] = 'The solution source code is empty.';
 $string['rawcontesttaskids'] = 'Raw encoded task IDs string';
 $string['rawcontesttasktestpoints'] = 'Raw encoded test points string';
 $string['recalcpoints'] = 'Recalc points';

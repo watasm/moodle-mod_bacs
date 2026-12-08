@@ -1125,6 +1125,16 @@ function bacs_notify_ws_broker($userid, $submitdata) {
 }
 
 /**
+ * Checks whether a solution has any content after trimming, as in the submission form.
+ *
+ * @param string|null $source Solution source code
+ * @return bool
+ */
+function bacs_is_empty_source($source): bool {
+    return $source === null || preg_match('/\A[\p{Z}\x09-\x0D\x{FEFF}]*\z/u', $source) === 1;
+}
+
+/**
  * Generates a secure key for submitting solutions
  * 
  * @param int $cmid Course module ID
