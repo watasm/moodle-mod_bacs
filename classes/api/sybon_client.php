@@ -214,11 +214,30 @@ class sybon_client {
      * @throws exception API fail
      */
     public function get_collections(): array {
-        return json_decode($this->api_call(
-            "$this->archiveurl/api/Collections",
-            'GET',
-            [ 'Offset' => 0, 'Limit' => 1000000000 ] // All collections, no limit.
-        ));
+        $collections = [];
+        $limit = 100;
+        $offset = 0;
+
+        do {
+            $page = json_decode($this->api_call(
+                "$this->archiveurl/api/Collections",
+                'GET',
+                ['Offset' => $offset, 'Limit' => $limit]
+            ));
+
+            if (!is_array($page)) {
+                throw new exception('Invalid collections response from Sybon');
+            }
+
+            foreach ($page as $collection) {
+                $collections[] = $collection;
+            }
+
+            $pagesize = count($page);
+            $offset += $pagesize;
+        } while ($pagesize === $limit);
+
+        return $collections;
     }
 
     /**
