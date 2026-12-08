@@ -494,13 +494,21 @@ class cron_lib
 
                 $collection = $sybonclient->get_collection($collectioninfo->id);
 
-                $collectionproblems = $collection->problems;
+                $members = [];
 
-                foreach ($collectionproblems as $item) {
-                    if (array_key_exists($item->id, $insertedtaskids)) {
+                foreach ($collection->problems as $item) {
+                    if (isset($members[$item->id])) {
                         continue;
                     }
+                    $members[$item->id] = true;
+                    $DB->insert_record('bacs_tasks_to_collections', (object)[
+                        'task_id' => $item->id,
+                        'collection_id' => $collectionrecord->collection_id,
+                    ], false);
 
+                    if (isset($insertedtaskids[$item->id])) {
+                        continue;
+                    }
                     $insertedtaskids[$item->id] = true;
 
                     $record = new stdClass();
@@ -511,12 +519,6 @@ class cron_lib
                     $record->memory_limit_bytes = $item->resourceLimits->memoryLimitBytes;
                     $record->count_tests = abs($item->testsCount);
                     $record->count_pretests = count($item->pretests);
-
-                    // ...fill tasks to collections table information.
-                    $tasktocollectionrecord = new stdClass();
-                    $tasktocollectionrecord->task_id = $record->task_id;
-                    $tasktocollectionrecord->collection_id = $collectionrecord->collection_id;
-                    $DB->insert_record('bacs_tasks_to_collections', $tasktocollectionrecord, false);
 
                     // ...find min index and renumerate them from 0.
                     $minarg = array_map(
