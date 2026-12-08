@@ -16,7 +16,9 @@
 
     function updateSubmitButton(form) {
         const button = form.querySelector('button[type="submit"]');
-        button.disabled = !form.elements.source.value.trim() || button.matches('.d-none, .btn-secondary');
+        const empty = !form.elements.source.value.trim();
+        form.querySelector('.bacs-empty-source').classList.toggle('d-none', !empty);
+        button.disabled = empty || button.matches('.d-none, .btn-secondary');
     }
 </script>
 
@@ -213,6 +215,9 @@
                                 <div class="form-select defaultsnext d-none">
                                     <textarea id="codesender{{task_order}}" class="form-control w-75" rows="10" name="source"></textarea>
                                 </div>
+                                <small id="empty_solution_{{task_order}}" class="bacs-empty-source form-text text-muted">
+                                    {{#str}}emptysource, mod_bacs{{/str}}
+                                </small>
 
                             </div>
                         </div>
@@ -235,7 +240,7 @@
                                         {{#str}}sendinginprogress, mod_bacs{{/str}}
                                     </button>
 
-                                    <button id="sendbutton{{task_order}}" type="submit" class="btn btn-success" disabled>
+                                    <button id="sendbutton{{task_order}}" type="submit" class="btn btn-success" aria-describedby="empty_solution_{{task_order}}" disabled>
                                         {{#str}}send, mod_bacs{{/str}}
                                     </button>
                                 </div>

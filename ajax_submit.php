@@ -22,6 +22,8 @@ if (!hash_equals($submitkey, $key)) {
 }
 
 if (bacs_is_empty_source($source)) {
+    http_response_code(400);
+    header('Content-Type: application/json; charset=utf-8');
     die(json_encode(['status' => 'error', 'msg' => get_string('emptysource', 'mod_bacs')]));
 }
 

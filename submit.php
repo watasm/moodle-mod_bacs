@@ -72,7 +72,7 @@ if ($cansubmit && $contest->queryparamsbacs->key == $submitkey) {
         print "Successful submit / Успешная отправка";
         bacs_redirect_via_js("results.php?id=" . $contest->coursemodule->id);
     } else {
-        print get_string('emptysource', 'mod_bacs');
+        echo html_writer::div(s(get_string('emptysource', 'mod_bacs')), 'alert alert-danger');
         bacs_redirect_via_js("tasks.php?id=" . $contest->coursemodule->id);
     }
 } else {
