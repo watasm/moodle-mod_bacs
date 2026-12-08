@@ -530,6 +530,7 @@ class cron_lib
                     $record->task_id = $item->id;
                     $record->name = $item->name;
                     $record->author = $item->author;
+                    $record->expert_rating = $item->difficultyRating ?? null;
                     $record->time_limit_millis = $item->resourceLimits->timeLimitMillis;
                     $record->memory_limit_bytes = $item->resourceLimits->memoryLimitBytes;
                     $record->count_tests = abs($item->testsCount);
